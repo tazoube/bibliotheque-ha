@@ -30,7 +30,7 @@ from .textutil import (
 _LOGGER = logging.getLogger(__name__)
 
 BNF_SRU = "https://catalogue.bnf.fr/api/SRU"
-BNF_COVER = "https://catalogue.bnf.fr/couverture?appName=NE&idArk={ark}&couverture=1"
+BNF_COVER = "https://catalogue.bnf.fr/couverture?&appName=NE&idArk={ark}&couverture=1"
 OL_BOOKS = "https://openlibrary.org/api/books"
 OL_SEARCH = "https://openlibrary.org/search.json"
 OL_COVER_ISBN = "https://covers.openlibrary.org/b/isbn/{isbn}-M.jpg?default=false"
