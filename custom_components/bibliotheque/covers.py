@@ -37,6 +37,9 @@ _BLANK_REFS = {
 }
 _blank_hashes: dict[str, str | None] = {}
 
+# Couvertures génériques connues (Google : rectangle blanc, titre hachuré).
+KNOWN_GENERIC = {"ba8cd5043eedf32e39a4f328a4ec22f8a7dbbaba"}
+
 AUTO_PREFIXES = (
     "https://catalogue.bnf.fr/couverture",
     "http://catalogue.bnf.fr/couverture",
@@ -101,7 +104,7 @@ async def _download(
     ok = bool(data) and ctype.startswith("image/") and len(data) >= MIN_BYTES
     if data:
         note["sha1"] = _digest(data)
-    if ok and rejected and note["sha1"] in rejected:
+    if ok and (note["sha1"] in KNOWN_GENERIC or (rejected and note["sha1"] in rejected)):
         ok = False
         note["rejetee"] = True
     if ok and source:
