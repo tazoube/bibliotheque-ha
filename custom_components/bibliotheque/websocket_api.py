@@ -11,7 +11,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
-from . import lookup
+from . import covers, lookup
 from .const import DOMAIN, SIGNAL_UPDATED
 from .model import BibliothequeError
 
@@ -39,6 +39,7 @@ def async_register_websocket(hass: HomeAssistant) -> None:
         ws_delete,
         ws_set_statut,
         ws_cover,
+        ws_cover_test,
     ):
         websocket_api.async_register_command(hass, handler)
 
@@ -196,3 +197,17 @@ def ws_cover(hass, connection, msg) -> None:
         connection.send_error(msg["id"], err.code, err.message)
         return
     connection.send_result(msg["id"], {"ok": True})
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/cover_test", vol.Required("isbn"): str}
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_cover_test(hass, connection, msg) -> None:
+    """Diagnostic : essaie les sources de couverture sans rien enregistrer."""
+    trace: list = []
+    found = await covers.find_cover(async_get_clientsession(hass), msg["isbn"], None, trace)
+    connection.send_result(
+        msg["id"], {"trouve": found["source"] if found else None, "essais": trace}
+    )
