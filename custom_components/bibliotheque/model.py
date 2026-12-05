@@ -42,6 +42,11 @@ def _text(value: Any, max_len: int = 500) -> str:
     return clean(value)[:max_len] if value not in (None, "") else ""
 
 
+def _url(value: Any) -> str:
+    """Adresse d'image : seulement les espaces retirés (garder « / » et « . »)."""
+    return str(value or "").strip()[:1000]
+
+
 def _opt_int(value: Any) -> int | None:
     if value in (None, ""):
         return None
@@ -247,7 +252,7 @@ class Library:
             "numero": _text(payload.get("numero"), 30),
             "titre": _text(payload.get("titre"), 300),
             "isbn": isbn,
-            "couverture": _text(payload.get("couverture"), 1000),
+            "couverture": _url(payload.get("couverture")),
             "annee": _text(payload.get("annee"), 10),
             "auteurs": _text(payload.get("auteurs"), 500),
             "emplacement_id": location_id,
