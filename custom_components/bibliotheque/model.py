@@ -55,7 +55,7 @@ def _opt_int(value: Any) -> int | None:
 
 
 def empty_data() -> dict[str, list]:
-    return {"series": [], "editions": [], "volumes": [], "locations": []}
+    return {"personnes": [], "univers": [], "series": [], "editions": [], "volumes": [], "locations": []}
 
 
 class Library:
@@ -67,6 +67,22 @@ class Library:
             for key in base:
                 base[key] = list(data.get(key) or [])
         self.data = base
+        self._migrate()
+
+    def _migrate(self) -> None:
+        """Données d'une version antérieure : chaque série reçoit un univers."""
+        for serie in self.data["series"]:
+            serie.setdefault("personne_id", None)
+            if not serie.get("univers_id") or not self._find("univers", serie["univers_id"]):
+                serie["univers_id"] = self._univers_for(serie["nom"])["id"]
+
+    def _univers_for(self, nom: str) -> dict:
+        """Univers de ce nom, créé s'il n'existe pas."""
+        wanted = normalize(nom)
+        found = next((u for u in self.data["univers"] if normalize(u["nom"]) == wanted), None)
+        if found:
+            return found
+        return self.save_univers({"nom": nom})
 
     # ------------------------------------------------------------ accès
 
@@ -92,6 +108,12 @@ class Library:
 
     def location(self, location_id: str) -> dict:
         return self._get("locations", location_id, "Emplacement")
+
+    def personne(self, personne_id: str) -> dict:
+        return self._get("personnes", personne_id, "Personne")
+
+    def univers(self, univers_id: str) -> dict:
+        return self._get("univers", univers_id, "Univers")
 
     def editions_of(self, serie_id: str) -> list[dict]:
         return [e for e in self.data["editions"] if e["serie_id"] == serie_id]
@@ -120,9 +142,27 @@ class Library:
         type_ = payload.get("type") or "autre"
         if type_ not in TYPES:
             raise BibliothequeError("invalide", f"Type inconnu : {type_}")
+        existing = self._find("series", payload.get("id")) if payload.get("id") else None
+        if "personne_id" in payload:
+            personne_id = payload.get("personne_id") or None
+        else:
+            personne_id = existing.get("personne_id") if existing else None
+        if personne_id:
+            self.personne(personne_id)
+        univers_id = payload.get("univers_id") or None
+        if univers_id:
+            self.univers(univers_id)
+        elif _text(payload.get("univers_nom"), 200):
+            univers_id = self._univers_for(_text(payload.get("univers_nom"), 200))["id"]
+        elif existing and existing.get("univers_id"):
+            univers_id = existing["univers_id"]
+        else:
+            univers_id = self._univers_for(nom)["id"]
         fields = {
             "nom": nom,
             "type": type_,
+            "personne_id": personne_id,
+            "univers_id": univers_id,
             "auteurs": _text(payload.get("auteurs"), 500),
             "notes": _text(payload.get("notes"), 2000),
         }
@@ -138,7 +178,10 @@ class Library:
         self.series(serie_id)
         for edition in list(self.editions_of(serie_id)):
             self.delete_edition(edition["id"])
+        univers_id = self.series(serie_id).get("univers_id")
         self.data["series"] = [s for s in self.data["series"] if s["id"] != serie_id]
+        if univers_id and not any(s.get("univers_id") == univers_id for s in self.data["series"]):
+            self.data["univers"] = [u for u in self.data["univers"] if u["id"] != univers_id]
 
     # ------------------------------------------------------------ éditions
 
@@ -240,6 +283,64 @@ class Library:
         payload = {**volume, "statut": statut}
         return self.save_volume(payload, allow_duplicate=True)
 
+    # ------------------------------------------------------------ personnes
+
+    def save_personne(self, payload: dict[str, Any]) -> dict:
+        nom = _text(payload.get("nom"), 100)
+        if not nom:
+            raise BibliothequeError("invalide", "Le nom de la personne est obligatoire")
+        same = next(
+            (p for p in self.data["personnes"]
+             if normalize(p["nom"]) == normalize(nom) and p["id"] != payload.get("id")),
+            None,
+        )
+        if same:
+            raise BibliothequeError("doublon", f"« {nom} » existe déjà")
+        if payload.get("id"):
+            personne = self.personne(payload["id"])
+            personne["nom"] = nom
+            return personne
+        personne = {"id": _new_id(), "nom": nom}
+        self.data["personnes"].append(personne)
+        return personne
+
+    def delete_personne(self, personne_id: str) -> None:
+        self.personne(personne_id)
+        for serie in self.data["series"]:
+            if serie.get("personne_id") == personne_id:
+                serie["personne_id"] = None
+        self.data["personnes"] = [p for p in self.data["personnes"] if p["id"] != personne_id]
+
+    # ------------------------------------------------------------ univers
+
+    def save_univers(self, payload: dict[str, Any]) -> dict:
+        nom = _text(payload.get("nom"), 200)
+        if not nom:
+            raise BibliothequeError("invalide", "Le nom de l'univers est obligatoire")
+        same = next(
+            (u for u in self.data["univers"]
+             if normalize(u["nom"]) == normalize(nom) and u["id"] != payload.get("id")),
+            None,
+        )
+        if same:
+            raise BibliothequeError("doublon", f"L'univers « {nom} » existe déjà")
+        if payload.get("id"):
+            univers = self.univers(payload["id"])
+            univers["nom"] = nom
+            return univers
+        univers = {"id": _new_id(), "nom": nom}
+        self.data["univers"].append(univers)
+        return univers
+
+    def delete_univers(self, univers_id: str) -> None:
+        self.univers(univers_id)
+        used = [s["nom"] for s in self.data["series"] if s.get("univers_id") == univers_id]
+        if used:
+            raise BibliothequeError(
+                "utilise", "Univers encore utilisé par : " + ", ".join(used[:5])
+            )
+        self.data["univers"] = [u for u in self.data["univers"] if u["id"] != univers_id]
+
     # ------------------------------------------------------------ emplacements
 
     def save_location(self, payload: dict[str, Any]) -> dict:
@@ -283,6 +384,9 @@ class Library:
                         "nom": nom,
                         "type": payload.get("type") or "autre",
                         "auteurs": payload.get("auteurs"),
+                        "personne_id": payload.get("personne_id"),
+                        "univers_id": payload.get("univers_id"),
+                        "univers_nom": payload.get("univers_nom"),
                     }
                 )
         edition_id = payload.get("edition_id")
@@ -367,7 +471,21 @@ class Library:
             "editions": len(self.data["editions"]),
             "manquants": sum(len(m) for m in missing.values()),
             "emplacements": len(self.data["locations"]),
+            "univers": len(self.data["univers"]),
         }
+
+    def books_per_person(self) -> dict[str, int]:
+        """Livres possédés par personne (« Sans propriétaire » si aucune)."""
+        names = {p["id"]: p["nom"] for p in self.data["personnes"]}
+        owner = {s["id"]: names.get(s.get("personne_id"), "Sans propriétaire") for s in self.data["series"]}
+        serie_of = {e["id"]: e["serie_id"] for e in self.data["editions"]}
+        result: dict[str, int] = {}
+        for vol in self.data["volumes"]:
+            if vol.get("statut") != STATUT_POSSEDE:
+                continue
+            name = owner.get(serie_of.get(vol["edition_id"]), "Sans propriétaire")
+            result[name] = result.get(name, 0) + 1
+        return result
 
     def recent(self, limit: int = 10) -> list[dict]:
         owned = [v for v in self.data["volumes"] if v.get("statut") == STATUT_POSSEDE]
@@ -409,8 +527,11 @@ class Library:
         results = []
         for serie in self.data["series"]:
             editions = self.editions_of(serie["id"])
+            univers = self._find("univers", serie.get("univers_id")) or {}
+            personne = self._find("personnes", serie.get("personne_id")) or {}
             serie_text = " ".join(
-                [serie["nom"], serie.get("auteurs", ""), serie.get("type", "")]
+                [serie["nom"], serie.get("auteurs", ""), serie.get("type", ""),
+                 univers.get("nom", ""), personne.get("nom", "")]
                 + [f"{e['nom']} {e.get('editeur', '')}" for e in editions]
             )
             best = match_score(q_words, serie_text)

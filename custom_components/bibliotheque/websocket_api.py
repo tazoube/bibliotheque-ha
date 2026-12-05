@@ -122,6 +122,8 @@ KINDS = {
     "edition": ("save_edition", "delete_edition"),
     "tome": ("save_volume", "delete_volume"),
     "emplacement": ("save_location", "delete_location"),
+    "personne": ("save_personne", "delete_personne"),
+    "univers": ("save_univers", "delete_univers"),
 }
 
 

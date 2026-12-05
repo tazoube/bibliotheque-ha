@@ -46,6 +46,7 @@ class BibliothequeSensor(BibliothequeEntity, SensorEntity):
             return {
                 "derniers_ajouts": [lib.describe_volume(v) for v in lib.recent(5)],
                 "editions": lib.stats()["editions"],
+                "par_personne": lib.books_per_person(),
             }
         if self._key == "manquants":
             missing = lib.missing()

@@ -158,6 +158,38 @@ BNF_XML = """<?xml version="1.0" encoding="UTF-8"?>
 </srw:searchRetrieveResponse>"""
 
 
+class HierarchyTests(unittest.TestCase):
+    def test_univers_personne(self):
+        lib = model.Library()
+        nathan = lib.save_personne({"nom": "Nathan"})
+        res = lib.add_book({"serie_nom": "Dragon Ball Z", "type": "manga", "univers_nom": "Dragon Ball",
+                            "personne_id": nathan["id"], "numero": "1"})
+        lib.add_book({"serie_nom": "Dragon Ball Super", "type": "manga", "univers_nom": "dragon ball", "numero": "1"})
+        self.assertEqual(len(lib.data["univers"]), 1)  # même univers
+        self.assertEqual(res["serie"]["personne_id"], nathan["id"])
+        self.assertEqual(lib.books_per_person(), {"Nathan": 1, "Sans propriétaire": 1})
+        # Univers par défaut = nom de la série
+        solo = lib.add_book({"serie_nom": "Blacksad", "numero": "1"})["serie"]
+        self.assertEqual(lib.univers(solo["univers_id"])["nom"], "Blacksad")
+        # Modifier une série sans préciser l'univers le conserve
+        lib.save_series({"id": res["serie"]["id"], "nom": "Dragon Ball Z", "type": "manga"})
+        self.assertEqual(res["serie"]["univers_id"], lib.data["univers"][0]["id"])
+        self.assertEqual(res["serie"]["personne_id"], nathan["id"])
+        with self.assertRaises(model.BibliothequeError):
+            lib.delete_univers(res["serie"]["univers_id"])
+        lib.delete_personne(nathan["id"])
+        self.assertIsNone(res["serie"]["personne_id"])
+        # Supprimer la seule série d'un univers supprime l'univers
+        lib.delete_series(solo["id"])
+        self.assertFalse(any(u["nom"] == "Blacksad" for u in lib.data["univers"]))
+        self.assertTrue(lib.search("dragon bal"))
+
+    def test_migration(self):
+        old = {"series": [{"id": "a", "nom": "Naruto", "type": "manga"}], "editions": [], "volumes": [], "locations": []}
+        lib = model.Library(old)
+        self.assertEqual(lib.univers(lib.data["series"][0]["univers_id"])["nom"], "Naruto")
+
+
 class BnfTests(unittest.TestCase):
     def test_parse(self):
         res = lookup.parse_bnf_response(BNF_XML)

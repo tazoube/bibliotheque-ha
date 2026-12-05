@@ -6,7 +6,8 @@ Intégration Home Assistant pour gérer une collection de livres papier, en part
 - **Intégrales.** Un livre peut contenir les tomes 1 à 3 d'une autre édition : ces tomes comptent alors comme possédés.
 - **Ajout par ISBN.** Tu tapes l'ISBN, ou tu scannes le code-barres avec l'application Home Assistant du téléphone. Le livre est cherché d'abord à la **BnF**, puis sur **Open Library** si la BnF ne le trouve pas.
 - **Ajout manuel.** Tu cherches avec quelques mots du titre, de la série ou de l'auteur. Les fautes et les mots manquants ou en trop sont tolérés. Tu peux aussi tout saisir à la main.
-- **Emplacements.** Chaque livre peut être rangé dans une pièce et sur une étagère.
+- **Classement.** Personne (à qui appartient la série) → type (BD, manga…) → univers (ex. Dragon Ball regroupe Dragon Ball, DBZ et DBS) → série. Chaque série a un univers : par défaut, c'est le nom de la série.
+- **Emplacements (facultatifs).** Chaque livre peut être rangé dans une pièce et sur une étagère.
 - **Envies.** Une liste de tomes à acheter, qui est aussi une liste de tâches HA (`todo.bibliotheque_envies`). Quand tu coches un tome, il passe dans la collection.
 - Les données restent dans Home Assistant (`.storage/bibliotheque`). Il n'y a pas de compte à créer.
 
@@ -22,7 +23,7 @@ Un panneau **Bibliothèque** apparaît alors dans la barre latérale.
 
 | Entité | Contenu |
 |---|---|
-| `sensor.bibliotheque_livres` | nombre de livres possédés (attribut : derniers ajouts) |
+| `sensor.bibliotheque_livres` | nombre de livres possédés (attributs : derniers ajouts, par personne) |
 | `sensor.bibliotheque_series` | nombre de séries |
 | `sensor.bibliotheque_tomes_manquants` | tomes manquants (attribut `detail` : série → tomes) |
 | `sensor.bibliotheque_envies` | nombre d'envies |

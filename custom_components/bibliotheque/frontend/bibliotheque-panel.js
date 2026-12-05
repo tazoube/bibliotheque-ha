@@ -91,6 +91,7 @@ button.b:disabled{opacity:.5;cursor:default}
 .chk{flex-direction:row!important;align-items:center;gap:8px!important;color:var(--primary-text-color)!important;font-size:14px!important}
 .acts{display:flex;gap:8px;justify-content:flex-end;margin-top:16px;flex-wrap:wrap}
 .toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:#323232;color:#fff;padding:10px 16px;border-radius:8px;z-index:20;font-size:14px;max-width:90vw}
+.uni{margin-bottom:18px}.uh{font-size:16px;font-weight:500;margin:4px 0 10px}
 .stats{display:flex;gap:18px;flex-wrap:wrap;margin-bottom:14px}
 .stats div{font-size:13px;color:var(--secondary-text-color)}
 .stats b{display:block;font-size:22px;color:var(--primary-text-color);font-weight:500}
@@ -104,7 +105,7 @@ class BibliothequePanel extends HTMLElement {
     this._data = null;
     this._view = "collection";
     this._serieId = null;
-    this._filter = { q: "", type: "" };
+    this._filter = { q: "", type: "", personne: "" };
     this._localHits = null;
     this._add = { mode: "isbn", isbn: "", query: "", loading: false, result: null, error: "" };
     this._dialog = null;
@@ -163,7 +164,7 @@ class BibliothequePanel extends HTMLElement {
   // ------------------------------------------------------------ données
 
   _idx() {
-    const d = this._data || { series: [], editions: [], volumes: [], locations: [], manquants: {}, stats: {} };
+    const d = this._data || { personnes: [], univers: [], series: [], editions: [], volumes: [], locations: [], manquants: {}, stats: {} };
     const series = new Map(d.series.map((s) => [s.id, s]));
     const editions = new Map(d.editions.map((e) => [e.id, e]));
     const edBySerie = new Map();
@@ -171,7 +172,9 @@ class BibliothequePanel extends HTMLElement {
     const volByEd = new Map();
     d.volumes.forEach((v) => { if (!volByEd.has(v.edition_id)) volByEd.set(v.edition_id, []); volByEd.get(v.edition_id).push(v); });
     const locations = new Map(d.locations.map((l) => [l.id, l]));
-    return { d, series, editions, edBySerie, volByEd, locations };
+    const personnes = new Map((d.personnes || []).map((p) => [p.id, p]));
+    const univers = new Map((d.univers || []).map((u) => [u.id, u]));
+    return { d, series, editions, edBySerie, volByEd, locations, personnes, univers };
   }
 
   _serieInfo(ix, serie) {
@@ -206,8 +209,8 @@ class BibliothequePanel extends HTMLElement {
       ["collection", "Collection"],
       ["ajout", "Ajouter"],
       ["envies", "Envies"],
-      ["emplacements", "Emplacements"],
-    ].filter(([k]) => this.admin || (k !== "ajout" && k !== "emplacements"));
+      ["reglages", "Réglages"],
+    ].filter(([k]) => this.admin || (k !== "ajout" && k !== "reglages"));
     const active = this._view === "serie" ? "collection" : this._view;
     this.shadowRoot.innerHTML = `<style>${STYLE}</style>
       <header>
@@ -244,7 +247,7 @@ class BibliothequePanel extends HTMLElement {
     else if (v === "serie") main.innerHTML = this._vSerie();
     else if (v === "ajout") main.innerHTML = this._vAjout();
     else if (v === "envies") main.innerHTML = this._vEnvies();
-    else if (v === "emplacements") main.innerHTML = this._vEmplacements();
+    else if (v === "reglages") main.innerHTML = this._vReglages();
     if (v === "collection") this._renderSeriesGrid();
     if (!this.shadowRoot.querySelector(".ov")) this._renderDialog();
   }
@@ -253,8 +256,11 @@ class BibliothequePanel extends HTMLElement {
 
   _vCollection() {
     const st = this._data.stats || {};
-    const chips = [["", "Tout"], ...Object.entries(TYPES)]
+    const chips = [["", "Tous types"], ...Object.entries(TYPES)]
       .map(([k, l]) => `<button class="chip ${this._filter.type === k ? "on" : ""}" data-a="ftype" data-v="${k}">${l}</button>`).join("");
+    const pers = this._data.personnes || [];
+    const pchips = pers.length ? [["", "Tout le monde"], ...pers.slice().sort((a, b) => norm(a.nom).localeCompare(norm(b.nom))).map((p) => [p.id, p.nom]), ["none", "Sans propriétaire"]]
+      .map(([k, l]) => `<button class="chip ${this._filter.personne === k ? "on" : ""}" data-a="fpers" data-v="${k}">${esc(l)}</button>`).join("") : "";
     return `
       <div class="stats">
         <div><b>${st.livres ?? 0}</b>livres</div><div><b>${st.series ?? 0}</b>séries</div>
@@ -264,6 +270,7 @@ class BibliothequePanel extends HTMLElement {
         <input class="grow" id="q" type="search" placeholder="Rechercher dans ma collection (titre, auteur, ISBN…)" value="${esc(this._filter.q)}">
         ${this.admin ? `<button class="b p" data-a="tab" data-v="ajout">+ Ajouter</button>` : ""}
       </div>
+      ${pchips ? `<div class="toolbar chips">${pchips}</div>` : ""}
       <div class="toolbar chips">${chips}</div>
       <div id="sgrid"></div>`;
   }
@@ -279,17 +286,41 @@ class BibliothequePanel extends HTMLElement {
       list = [...ix.series.values()].sort((a, b) => norm(a.nom).localeCompare(norm(b.nom)));
     }
     if (this._filter.type) list = list.filter((s) => s.type === this._filter.type);
+    if (this._filter.personne === "none") list = list.filter((s) => !s.personne_id);
+    else if (this._filter.personne) list = list.filter((s) => s.personne_id === this._filter.personne);
     if (!list.length) {
       box.innerHTML = `<div class="empty">${ix.series.size ? "Aucune série ne correspond." : "La bibliothèque est vide. Commence par « Ajouter »."}</div>`;
       return;
     }
-    box.innerHTML = `<div class="grid">${list.map((s) => {
+    // Regroupement par univers (dans l'ordre de pertinence en recherche, alphabétique sinon).
+    const groups = new Map();
+    list.forEach((s) => {
+      const key = s.univers_id || "";
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(s);
+    });
+    let keys = [...groups.keys()];
+    if (!(this._filter.q && this._localHits)) {
+      keys.sort((a, b) => norm((ix.univers.get(a) || {}).nom).localeCompare(norm((ix.univers.get(b) || {}).nom)));
+    }
+    box.innerHTML = keys.map((k) => {
+      const u = ix.univers.get(k);
+      const ss = groups.get(k);
+      const single = ss.length === 1 && u && norm(u.nom) === norm(ss[0].nom);
+      return `<div class="uni">${single ? "" : `<h3 class="uh">${esc(u ? u.nom : "Sans univers")} <span class="muted">${ss.length} série${ss.length > 1 ? "s" : ""}</span></h3>`}
+        ${this._cards(ix, ss)}</div>`;
+    }).join("");
+  }
+
+  _cards(ix, list) {
+    return `<div class="grid">${list.map((s) => {
       const i = this._serieInfo(ix, s);
       return `<div class="card" data-a="serie" data-id="${s.id}">
         <div class="cov">${i.cover ? `<img loading="lazy" src="${esc(i.cover)}" alt="">` : `<span class="ph">${esc((s.nom || "?").slice(0, 2))}</span>`}</div>
         <div class="inf"><div class="t">${esc(s.nom)}</div>
           <div class="muted"><span class="badge">${TYPES[s.type] || s.type}</span>${i.owned} tome${i.owned > 1 ? "s" : ""}</div>
           <div class="muted">${i.miss ? `<span class="badge m">${i.miss} manquant${i.miss > 1 ? "s" : ""}</span>` : ""}${i.wish ? `<span class="badge">${i.wish} envie${i.wish > 1 ? "s" : ""}</span>` : ""}</div>
+          ${s.personne_id && ix.personnes.get(s.personne_id) ? `<div class="muted">👤 ${esc(ix.personnes.get(s.personne_id).nom)}</div>` : ""}
         </div></div>`;
     }).join("")}</div>`;
   }
@@ -307,6 +338,7 @@ class BibliothequePanel extends HTMLElement {
         ${admin ? `<button class="b s" data-a="editSerie">Modifier</button><button class="b s" data-a="addEdition">+ Édition</button><button class="b s d" data-a="delSerie">Supprimer</button>` : ""}</div>
       <h2 style="margin-top:10px">${esc(s.nom)}</h2>
       <div class="muted"><span class="badge">${TYPES[s.type] || s.type}</span>${esc(s.auteurs || "")}</div>
+      <div class="muted" style="margin-top:4px">Univers : ${esc((ix.univers.get(s.univers_id) || {}).nom || "—")} · Propriétaire : ${esc((ix.personnes.get(s.personne_id) || {}).nom || "personne")}</div>
       ${s.notes ? `<div class="muted" style="margin-top:6px;white-space:pre-wrap">${esc(s.notes)}</div>` : ""}
     </div>`;
     if (!eds.length) return head + `<div class="empty">Aucune édition. ${admin ? `<button class="b" data-a="addEdition">+ Édition</button>` : ""}</div>`;
@@ -488,19 +520,36 @@ class BibliothequePanel extends HTMLElement {
       </div>`).join("")}</div>`;
   }
 
-  // ------------------------------------------------------------ emplacements
+  // ------------------------------------------------------------ réglages
 
-  _vEmplacements() {
+  _vReglages() {
     const ix = this._idx();
-    const count = new Map();
-    ix.d.volumes.forEach((v) => { if (v.emplacement_id) count.set(v.emplacement_id, (count.get(v.emplacement_id) || 0) + 1); });
+    const byName = (a, b) => norm(a.nom).localeCompare(norm(b.nom));
+    // Compteurs
+    const seriesPers = new Map(), seriesUni = new Map(), volsLoc = new Map();
+    ix.d.series.forEach((s) => {
+      if (s.personne_id) seriesPers.set(s.personne_id, (seriesPers.get(s.personne_id) || 0) + 1);
+      if (s.univers_id) seriesUni.set(s.univers_id, (seriesUni.get(s.univers_id) || 0) + 1);
+    });
+    ix.d.volumes.forEach((v) => { if (v.emplacement_id) volsLoc.set(v.emplacement_id, (volsLoc.get(v.emplacement_id) || 0) + 1); });
+    const pers = [...ix.personnes.values()].sort(byName);
+    const unis = [...ix.univers.values()].sort(byName);
     const locs = ix.d.locations.slice().sort((a, b) => norm(this._locLabel(a)).localeCompare(norm(this._locLabel(b))));
-    return `<div class="panel">
+    const row = (label, sub, kind, id) => `<div class="it"><div class="txt"><b>${esc(label)}</b><div class="muted">${sub}</div></div>
+      <button class="b s" data-a="rename" data-k="${kind}" data-id="${id}">Renommer</button><button class="b s d" data-a="delItem" data-k="${kind}" data-id="${id}">✕</button></div>`;
+    return `
+    <div class="panel"><h3>Personnes</h3><div class="muted" style="margin:4px 0 10px">À qui appartient chaque série.</div>
+      <form class="toolbar" data-f="pers"><input class="grow" name="nom" placeholder="Prénom"><button class="b p" type="submit">Ajouter</button></form>
+      <div class="list">${pers.map((p) => row(p.nom, `${seriesPers.get(p.id) || 0} série(s)`, "personne", p.id)).join("") || `<div class="muted">Aucune personne.</div>`}</div></div>
+    <div class="panel"><h3>Univers</h3><div class="muted" style="margin:4px 0 10px">Regroupe des séries (ex. Dragon Ball → Dragon Ball, Dragon Ball Z, Dragon Ball Super). Créé automatiquement avec chaque nouvelle série.</div>
+      <form class="toolbar" data-f="uni"><input class="grow" name="nom" placeholder="Nom de l'univers"><button class="b p" type="submit">Ajouter</button></form>
+      <div class="list">${unis.map((u) => row(u.nom, `${seriesUni.get(u.id) || 0} série(s)`, "univers", u.id)).join("") || `<div class="muted">Aucun univers.</div>`}</div></div>
+    <div class="panel"><h3>Emplacements</h3><div class="muted" style="margin:4px 0 10px">Pièce et étagère où est rangé chaque livre (facultatif).</div>
       <form class="toolbar" data-f="loc"><input class="grow" name="piece" placeholder="Pièce (ex. Salon)"><input class="grow" name="etagere" placeholder="Meuble / étagère (ex. Kallax haut)">
         <button class="b p" type="submit">Ajouter</button></form>
-      ${locs.length ? `<div class="list">${locs.map((l) => `<div class="it"><div class="txt"><b>${esc(this._locLabel(l))}</b><div class="muted">${count.get(l.id) || 0} livre(s)</div></div>
+      ${locs.length ? `<div class="list">${locs.map((l) => `<div class="it"><div class="txt"><b>${esc(this._locLabel(l))}</b><div class="muted">${volsLoc.get(l.id) || 0} livre(s)</div></div>
         <button class="b s" data-a="editLoc" data-id="${l.id}">Modifier</button><button class="b s d" data-a="delLoc" data-id="${l.id}">✕</button></div>`).join("")}</div>`
-        : `<div class="muted">Aucun emplacement. Ajoute tes pièces et étagères pour savoir où ranger chaque livre.</div>`}
+        : `<div class="muted">Aucun emplacement.</div>`}
     </div>`;
   }
 
@@ -533,6 +582,18 @@ class BibliothequePanel extends HTMLElement {
       .map((l) => `<option value="${l.id}" ${l.id === selected ? "selected" : ""}>${esc(this._locLabel(l))}</option>`).join("");
   }
 
+  _persOptions(selected) {
+    const ix = this._idx();
+    return `<option value="">— Personne —</option>` + [...ix.personnes.values()].sort((a, b) => norm(a.nom).localeCompare(norm(b.nom)))
+      .map((p) => `<option value="${p.id}" ${p.id === selected ? "selected" : ""}>${esc(p.nom)}</option>`).join("");
+  }
+
+  _uniOptions(selected, withNew = true) {
+    const ix = this._idx();
+    return (withNew ? `<option value="">— Nouvel univers —</option>` : "") + [...ix.univers.values()].sort((a, b) => norm(a.nom).localeCompare(norm(b.nom)))
+      .map((u) => `<option value="${u.id}" ${u.id === selected ? "selected" : ""}>${esc(u.nom)}</option>`).join("");
+  }
+
   _typeOptions(selected) {
     return Object.entries(TYPES).map(([k, l]) => `<option value="${k}" ${k === selected ? "selected" : ""}>${l}</option>`).join("");
   }
@@ -559,6 +620,9 @@ class BibliothequePanel extends HTMLElement {
         <select name="serie_id" data-r="serie"><option value="">— Nouvelle série —</option>${series.map((s) => `<option value="${s.id}" ${s.id === d.serieId ? "selected" : ""}>${esc(s.nom)}</option>`).join("")}</select></label>
       <label data-new="serie">Nom de la nouvelle série<input name="serie_nom" value="${esc(c.serie || c.titre || "")}"></label>
       <label data-new="serie">Type<select name="type">${this._typeOptions(guessType)}</select></label>
+      <label data-new="serie">Propriétaire<select name="personne_id">${this._persOptions(this._lastPers || "")}</select></label>
+      <label data-new="serie">Univers<select name="univers_id" data-r="uni">${this._uniOptions(this._guessUni(c))}</select></label>
+      <label data-new="serie" data-newuni>Nom du nouvel univers<input name="univers_nom" value="${esc(c.serie || c.titre || "")}" placeholder="Par défaut : le nom de la série"></label>
       <label>Édition<select name="edition_id" data-r="edition"></select></label>
       <label data-new="edition">Nom de l'édition<input name="edition_nom" value="${esc(c.edition_nom || "Originale")}" placeholder="Originale, Intégrale, Perfect…"></label>
       <label data-new="edition">Éditeur<input name="editeur" value="${esc(c.editeur || "")}"></label>
@@ -583,12 +647,22 @@ class BibliothequePanel extends HTMLElement {
     </form>`;
   }
 
+  _guessUni(c) {
+    const ix = this._idx();
+    const name = norm(c.serie || c.titre);
+    if (!name) return "";
+    const u = [...ix.univers.values()].find((x) => norm(x.nom) && (name === norm(x.nom) || name.startsWith(norm(x.nom) + " ")));
+    return u ? u.id : "";
+  }
+
   _syncBookForm() {
     const f = this.shadowRoot.querySelector('form[data-f="book"]');
     if (!f) return;
     const ix = this._idx();
     const serieId = f.serie_id.value;
     f.querySelectorAll('[data-new="serie"]').forEach((el) => (el.style.display = serieId ? "none" : ""));
+    const nu = f.querySelector("[data-newuni]");
+    if (nu && !serieId) nu.style.display = f.univers_id.value ? "none" : "";
     const eds = serieId ? (ix.edBySerie.get(serieId) || []) : [];
     const edSel = f.edition_id;
     const want = edSel.value || this._dialog?.editionId || "";
@@ -617,6 +691,8 @@ class BibliothequePanel extends HTMLElement {
       <form data-f="serie" class="fg">
         <label class="full">Nom<input name="nom" required value="${esc(s.nom || "")}"></label>
         <label>Type<select name="type">${this._typeOptions(s.type || "bd")}</select></label>
+        <label>Propriétaire<select name="personne_id">${this._persOptions(s.personne_id)}</select></label>
+        <label>Univers<select name="univers_id">${this._uniOptions(s.univers_id, false)}</select></label>
         <label>Auteurs<input name="auteurs" value="${esc(s.auteurs || "")}"></label>
         <label class="full">Notes<textarea name="notes" rows="3">${esc(s.notes || "")}</textarea></label>
         <div class="acts" style="grid-column:1/-1"><button class="b" type="button" data-a="close">Annuler</button><button class="b p" type="submit">Enregistrer</button></div>
@@ -716,7 +792,7 @@ class BibliothequePanel extends HTMLElement {
       f.edition_id.value = "";
       if (this._dialog) this._dialog.editionId = "";
       this._syncBookForm();
-    } else if (r === "edition" || r === "integ") this._syncBookForm();
+    } else if (r === "edition" || r === "integ" || r === "uni") this._syncBookForm();
   }
 
   async _onClick(ev) {
@@ -730,6 +806,7 @@ class BibliothequePanel extends HTMLElement {
         case "menu": this.dispatchEvent(new Event("hass-toggle-menu", { bubbles: true, composed: true })); break;
         case "tab": this._setView(el.dataset.v); break;
         case "ftype": this._filter.type = el.dataset.v; this._renderMain(); break;
+        case "fpers": this._filter.personne = el.dataset.v; this._renderMain(); break;
         case "serie": this._setView("serie", id); break;
         case "amode": this._add.mode = el.dataset.v; this._add.result = null; this._add.error = ""; this._renderMain(); break;
         case "scan": this._scan(); break;
@@ -780,6 +857,21 @@ class BibliothequePanel extends HTMLElement {
           break;
         }
         case "acquis": await this._write({ type: "bibliotheque/set_statut", id, statut: "possede" }, "Bien noté : tu l'as !"); break;
+        case "rename": {
+          const kind = el.dataset.k;
+          const item = kind === "personne" ? ix.personnes.get(id) : ix.univers.get(id);
+          const nom = prompt("Nouveau nom :", item.nom);
+          if (nom && nom.trim() && nom.trim() !== item.nom) await this._write({ type: "bibliotheque/save", kind, item: { id, nom: nom.trim() } }, "Renommé");
+          break;
+        }
+        case "delItem": {
+          const kind = el.dataset.k;
+          const item = kind === "personne" ? ix.personnes.get(id) : ix.univers.get(id);
+          const msg = kind === "personne" ? `Supprimer « ${item.nom} » ? Ses séries n'auront plus de propriétaire.` : `Supprimer l'univers « ${item.nom} » ?`;
+          if (!confirm(msg)) break;
+          await this._write({ type: "bibliotheque/delete", kind, id }, "Supprimé");
+          break;
+        }
         case "editLoc": this._dialog = { kind: "loc", item: ix.locations.get(id) }; this._renderDialog(); break;
         case "delLoc": {
           const l = ix.locations.get(id);
@@ -799,6 +891,12 @@ class BibliothequePanel extends HTMLElement {
     try {
       if (kind === "isbn") { this._searchIsbn(val("isbn")); return; }
       if (kind === "search") { this._searchText(val("query")); return; }
+      if (kind === "pers" || kind === "uni") {
+        if (!val("nom")) return;
+        await this._write({ type: "bibliotheque/save", kind: kind === "pers" ? "personne" : "univers", item: { nom: val("nom") } }, "Ajouté");
+        f.reset();
+        return;
+      }
       if (kind === "loc") {
         await this._write({ type: "bibliotheque/save", kind: "emplacement", item: { piece: val("piece"), etagere: val("etagere") } }, "Emplacement ajouté");
         f.reset();
@@ -810,7 +908,8 @@ class BibliothequePanel extends HTMLElement {
         return;
       }
       if (kind === "serie") {
-        const item = { ...(this._dialog.item || {}), nom: val("nom"), type: val("type"), auteurs: val("auteurs"), notes: val("notes") };
+        const item = { ...(this._dialog.item || {}), nom: val("nom"), type: val("type"), auteurs: val("auteurs"), notes: val("notes"),
+          personne_id: val("personne_id") || null, univers_id: val("univers_id") || null };
         await this._write({ type: "bibliotheque/save", kind: "serie", item }, "Série enregistrée");
         this._closeDialog();
         return;
@@ -835,7 +934,13 @@ class BibliothequePanel extends HTMLElement {
           couverture: val("couverture"), emplacement_id: val("emplacement_id") || null, statut: f.statut.value,
         };
         if (val("serie_id")) livre.serie_id = val("serie_id");
-        else { livre.serie_nom = val("serie_nom"); livre.type = val("type"); }
+        else {
+          livre.serie_nom = val("serie_nom"); livre.type = val("type");
+          livre.personne_id = val("personne_id") || null;
+          if (val("univers_id")) livre.univers_id = val("univers_id");
+          else livre.univers_nom = val("univers_nom") || livre.serie_nom;
+          this._lastPers = livre.personne_id || "";
+        }
         if (!livre.serie_id && !livre.serie_nom) { this._toast("Indique le nom de la série"); return; }
         if (val("edition_id")) livre.edition_id = val("edition_id");
         else { livre.edition_nom = val("edition_nom") || "Originale"; livre.editeur = val("editeur"); livre.tomes_parus = val("tomes_parus") || null; }
