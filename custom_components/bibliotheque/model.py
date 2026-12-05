@@ -254,6 +254,7 @@ class Library:
             "statut": statut,
             "contient": self._contient(payload.get("contient")),
             "notes": _text(payload.get("notes"), 2000),
+            "couverture_cherchee": bool(payload.get("couverture_cherchee")),
         }
         existing = self.find_volume_by_isbn(isbn) if isbn else None
         if payload.get("id"):
@@ -263,6 +264,8 @@ class Library:
             if payload.get("edition_id") and payload["edition_id"] != volume["edition_id"]:
                 self.edition(payload["edition_id"])
                 volume["edition_id"] = payload["edition_id"]
+            if fields["couverture"] != volume.get("couverture") or fields["isbn"] != volume.get("isbn"):
+                fields["couverture_cherchee"] = False
             if fields["statut"] == STATUT_POSSEDE and volume.get("statut") == STATUT_ENVIE:
                 volume["ajoute_le"] = _now()
             volume.update(fields)

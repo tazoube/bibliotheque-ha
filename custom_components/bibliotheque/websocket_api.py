@@ -38,6 +38,7 @@ def async_register_websocket(hass: HomeAssistant) -> None:
         ws_save,
         ws_delete,
         ws_set_statut,
+        ws_cover,
     ):
         websocket_api.async_register_command(hass, handler)
 
@@ -154,7 +155,7 @@ def ws_save(hass, connection, msg) -> None:
     {
         vol.Required("type"): f"{DOMAIN}/delete",
         vol.Required("kind"): vol.In(list(KINDS)),
-        vol.Required("id"): str,
+        vol.Required("item_id"): str,
     }
 )
 @websocket_api.require_admin
@@ -163,7 +164,7 @@ def ws_delete(hass, connection, msg) -> None:
     method = KINDS[msg["kind"]][1]
 
     def action(lib):
-        getattr(lib, method)(msg["id"])
+        getattr(lib, method)(msg["item_id"])
         return {"ok": True}
 
     _run_write(hass, connection, msg, action)
@@ -172,11 +173,26 @@ def ws_delete(hass, connection, msg) -> None:
 @websocket_api.websocket_command(
     {
         vol.Required("type"): f"{DOMAIN}/set_statut",
-        vol.Required("id"): str,
+        vol.Required("item_id"): str,
         vol.Required("statut"): vol.In(["possede", "envie"]),
     }
 )
 @websocket_api.require_admin
 @callback
 def ws_set_statut(hass, connection, msg) -> None:
-    _run_write(hass, connection, msg, lambda lib: lib.set_statut(msg["id"], msg["statut"]))
+    _run_write(hass, connection, msg, lambda lib: lib.set_statut(msg["item_id"], msg["statut"]))
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/cover", vol.Required("item_id"): str}
+)
+@websocket_api.require_admin
+@callback
+def ws_cover(hass, connection, msg) -> None:
+    """Relance la recherche de couverture d'un tome."""
+    try:
+        _runtime(hass).retry_cover(msg["item_id"])
+    except BibliothequeError as err:
+        connection.send_error(msg["id"], err.code, err.message)
+        return
+    connection.send_result(msg["id"], {"ok": True})

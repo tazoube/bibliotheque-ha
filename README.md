@@ -40,6 +40,10 @@ derniers: 6   # couvertures des derniers ajouts (0 = masqué)
 envies: 5     # envies listées (0 = masqué)
 ```
 
+## Couvertures
+
+La couverture est cherchée automatiquement à partir de l'ISBN : BnF, puis Google Books, puis Open Library. L'image trouvée est copiée dans `/config/www/bibliotheque/couvertures/` et servie localement. Le bouton « Rechercher la couverture » d'un tome relance la recherche. Tu peux aussi coller l'adresse d'une image.
+
 ## Scan du code-barres
 
 Le scan passe par le lecteur intégré à l'application **Home Assistant** (Android / iOS) : il fonctionne même si Home Assistant est en http. Sur un ordinateur, il faut taper l'ISBN.

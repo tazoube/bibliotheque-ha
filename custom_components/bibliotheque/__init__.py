@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass, field
 import logging
 from pathlib import Path
-from typing import Any, Callable
+import time
+from typing import Any
 
 import voluptuous as vol
 
@@ -25,7 +27,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.storage import Store
 
-from . import lookup
+from . import covers, lookup
 from .const import (
     DOMAIN,
     NAME,
@@ -59,6 +61,18 @@ SERVICE_SCHEMA_AJOUTER_ISBN = vol.Schema(
 )
 
 
+COVERS_DIR = "www/bibliotheque/couvertures"
+
+
+def _needs_cover(volume: dict) -> bool:
+    if volume.get("couverture_cherchee"):
+        return False
+    url = volume.get("couverture") or ""
+    if not url:
+        return bool(volume.get("isbn"))
+    return covers.is_auto_url(url)
+
+
 @dataclass
 class BibliothequeRuntime:
     """Données de l'intégration en cours d'exécution."""
@@ -66,12 +80,60 @@ class BibliothequeRuntime:
     hass: HomeAssistant
     library: Library
     store: Store
-    listeners: list[Callable[[], None]] = field(default_factory=list)
+    _cover_task: asyncio.Task | None = field(default=None, repr=False)
 
     def changed(self) -> None:
-        """Sauvegarde (différée) et prévient les entités et le panneau."""
+        """Sauvegarde (différée), prévient les entités et le panneau, cherche les couvertures."""
         self.store.async_delay_save(lambda: self.library.data, 1)
         async_dispatcher_send(self.hass, SIGNAL_UPDATED)
+        self.schedule_covers()
+
+    def schedule_covers(self) -> None:
+        if self._cover_task and not self._cover_task.done():
+            return
+        if not any(_needs_cover(v) for v in self.library.data["volumes"]):
+            return
+        self._cover_task = self.hass.async_create_background_task(
+            self._fetch_covers(), f"{DOMAIN}_couvertures"
+        )
+
+    async def _fetch_covers(self) -> None:
+        session = async_get_clientsession(self.hass)
+        folder = Path(self.hass.config.path(COVERS_DIR))
+        for _ in range(500):  # garde-fou
+            volume = next((v for v in self.library.data["volumes"] if _needs_cover(v)), None)
+            if volume is None:
+                return
+            found = await covers.find_cover(
+                session, volume.get("isbn"), covers.ark_from_url(volume.get("couverture"))
+            )
+            current = self.library._find("volumes", volume["id"])
+            if current is None:
+                continue
+            if found:
+                name = f"{current.get('isbn') or current['id']}.{found['ext']}"
+                await self.hass.async_add_executor_job(_write_file, folder, name, found["data"])
+                current["couverture"] = f"{covers.LOCAL_PREFIX}{name}?v={int(time.time())}"
+                _LOGGER.debug("Couverture %s trouvée (%s)", name, found["source"])
+            elif covers.is_auto_url(current.get("couverture")):
+                current["couverture"] = ""
+            current["couverture_cherchee"] = True
+            self.store.async_delay_save(lambda: self.library.data, 1)
+            async_dispatcher_send(self.hass, SIGNAL_UPDATED)
+
+    def retry_cover(self, volume_id: str) -> None:
+        volume = self.library.volume(volume_id)
+        if not volume.get("couverture") or covers.is_auto_url(volume["couverture"]) or volume[
+            "couverture"
+        ].startswith(covers.LOCAL_PREFIX):
+            volume["couverture"] = ""
+        volume["couverture_cherchee"] = False
+        self.changed()
+
+
+def _write_file(folder: Path, name: str, data: bytes) -> None:
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / name).write_bytes(data)
 
 
 type BibliothequeConfigEntry = ConfigEntry[BibliothequeRuntime]
@@ -147,11 +209,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: BibliothequeConfigEntry)
         require_admin=False,
     )
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    entry.runtime_data.schedule_covers()
     return True
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: BibliothequeConfigEntry) -> bool:
     unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    task = entry.runtime_data._cover_task
+    if task and not task.done():
+        task.cancel()
     if unloaded:
         await entry.runtime_data.store.async_save(entry.runtime_data.library.data)
         frontend.async_remove_panel(hass, PANEL_URL_PATH, warn_if_unknown=False)

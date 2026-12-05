@@ -1,6 +1,8 @@
 // Bibliothèque — panneau de gestion (séries, éditions, tomes, envies, emplacements)
 const TYPES = { bd: "BD", manga: "Manga", comics: "Comics", roman: "Roman", autre: "Autre" };
 const STATUTS = { possede: "Possédé", envie: "Envie" };
+// Éditeurs et collections de manga (texte normalisé : minuscules, sans accents)
+const MANGA_RE = /\b(manga|mangas|shonen|shounen|shojo|shoujo|seinen|josei|kodomo|kaze|kana|pika|ki oon|kioon|kurokawa|glenat manga|tonkam|akata|doki doki|soleil manga|panini manga|nobi nobi|meian|ototo|mangetsu|vega|black box|taifu|komikku|delcourt tonkam|crunchyroll|noeve|isan manga|kotoji|naban|h2t|lezard noir|imho|kami|ynnis|michel lafon manga|pika edition)\b/;
 
 const esc = (v) =>
   String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -46,8 +48,8 @@ button.b:disabled{opacity:.5;cursor:default}
 .chip.on{background:var(--primary-color);color:var(--text-primary-color,#fff);border-color:var(--primary-color)}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:14px}
 .card{background:var(--card-background-color);border-radius:12px;box-shadow:var(--ha-card-box-shadow,0 1px 3px rgba(0,0,0,.2));overflow:hidden;cursor:pointer;display:flex;flex-direction:column}
-.card .cov{aspect-ratio:2/3;background:var(--secondary-background-color);display:flex;align-items:center;justify-content:center;overflow:hidden}
-.card .cov img{width:100%;height:100%;object-fit:cover}
+.card .cov{position:relative;aspect-ratio:2/3;background:var(--secondary-background-color);display:flex;align-items:center;justify-content:center;overflow:hidden}
+.card .cov img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 .ph{font-size:30px;font-weight:600;color:var(--secondary-text-color);text-transform:uppercase}
 .card .inf{padding:8px 10px}
 .card .t{font-weight:500;font-size:14px;line-height:1.25;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
@@ -62,7 +64,7 @@ button.b:disabled{opacity:.5;cursor:default}
 .sp{flex:1}
 .tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(74px,1fr));gap:8px;margin-top:12px}
 .tile{position:relative;aspect-ratio:2/3;border-radius:6px;overflow:hidden;display:flex;align-items:center;justify-content:center;font-weight:600;font-size:15px;cursor:pointer;background:var(--secondary-background-color);border:2px solid transparent}
-.tile img{width:100%;height:100%;object-fit:cover}
+.tile img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 .tile .n{position:absolute;left:3px;bottom:3px;background:rgba(0,0,0,.65);color:#fff;font-size:11px;padding:1px 5px;border-radius:4px}
 .tile.miss{border:2px dashed var(--divider-color);color:var(--secondary-text-color);background:transparent}
 .tile.wish{border:2px dashed var(--warning-color,#ff9800);color:var(--warning-color,#ff9800);background:rgba(255,152,0,.08)}
@@ -316,7 +318,7 @@ class BibliothequePanel extends HTMLElement {
     return `<div class="grid">${list.map((s) => {
       const i = this._serieInfo(ix, s);
       return `<div class="card" data-a="serie" data-id="${s.id}">
-        <div class="cov">${i.cover ? `<img loading="lazy" src="${esc(i.cover)}" alt="">` : `<span class="ph">${esc((s.nom || "?").slice(0, 2))}</span>`}</div>
+        <div class="cov"><span class="ph">${esc((s.nom || "?").slice(0, 2))}</span>${i.cover ? `<img loading="lazy" src="${esc(i.cover)}" alt="" onerror="this.remove()">` : ""}</div>
         <div class="inf"><div class="t">${esc(s.nom)}</div>
           <div class="muted"><span class="badge">${TYPES[s.type] || s.type}</span>${i.owned} tome${i.owned > 1 ? "s" : ""}</div>
           <div class="muted">${i.miss ? `<span class="badge m">${i.miss} manquant${i.miss > 1 ? "s" : ""}</span>` : ""}${i.wish ? `<span class="badge">${i.wish} envie${i.wish > 1 ? "s" : ""}</span>` : ""}</div>
@@ -376,8 +378,9 @@ class BibliothequePanel extends HTMLElement {
     const tiles = [];
     const tile = (v) => {
       const cls = v.statut === "possede" ? "own" : "wish";
-      const inner = v.couverture && v.statut === "possede" ? `<img loading="lazy" src="${esc(v.couverture)}" alt="">` : esc(v.numero || "?");
-      return `<div class="tile ${cls}" data-a="tome" data-id="${v.id}" title="${esc(this._volLabel(ix, v))}${v.statut === "envie" ? " (envie)" : ""}">${inner}${v.couverture && v.statut === "possede" ? `<span class="n">${esc(v.numero || "")}</span>` : ""}</div>`;
+      const img = v.couverture && v.statut === "possede"
+        ? `<img loading="lazy" src="${esc(v.couverture)}" alt="" onerror="this.nextElementSibling&&this.nextElementSibling.remove();this.remove()"><span class="n">${esc(v.numero || "")}</span>` : "";
+      return `<div class="tile ${cls}" data-a="tome" data-id="${v.id}" title="${esc(this._volLabel(ix, v))}${v.statut === "envie" ? " (envie)" : ""}">${esc(v.numero || "?")}${img}</div>`;
     };
     for (let n = 1; n <= top; n++) {
       if (byNum.has(n)) byNum.get(n).forEach((v) => tiles.push(tile(v)));
@@ -579,13 +582,48 @@ class BibliothequePanel extends HTMLElement {
     const ix = this._idx();
     return `<option value="">— Non rangé —</option>` + ix.d.locations
       .slice().sort((a, b) => norm(this._locLabel(a)).localeCompare(norm(this._locLabel(b))))
-      .map((l) => `<option value="${l.id}" ${l.id === selected ? "selected" : ""}>${esc(this._locLabel(l))}</option>`).join("");
+      .map((l) => `<option value="${l.id}" ${l.id === selected ? "selected" : ""}>${esc(this._locLabel(l))}</option>`).join("")
+      + (this.admin ? `<option value="__new__">+ Nouvel emplacement…</option>` : "");
+  }
+
+  _newPersField() {
+    return `<label data-pnew style="display:none">Prénom de la nouvelle personne<input name="personne_new" autocomplete="off"></label>`;
+  }
+
+  _newLocFields() {
+    return `<label data-lnew style="display:none">Nouvelle pièce<input name="loc_piece" autocomplete="off" placeholder="ex. Chambre Nathan"></label>
+      <label data-lnew style="display:none">Nouvelle étagère<input name="loc_etagere" autocomplete="off" placeholder="ex. Étagère du haut"></label>`;
+  }
+
+  _toggleNew(f) {
+    const pers = f.personne_id;
+    const persVisible = pers && pers.closest("label").style.display !== "none";
+    f.querySelectorAll("[data-pnew]").forEach((el) => (el.style.display = persVisible && pers.value === "__new__" ? "" : "none"));
+    const loc = f.emplacement_id;
+    f.querySelectorAll("[data-lnew]").forEach((el) => (el.style.display = loc && loc.value === "__new__" ? "" : "none"));
+  }
+
+  async _createNew(f) {
+    // Crée la personne / l'emplacement saisis sur place ; renvoie leurs id.
+    const out = {};
+    if (f.personne_id && f.personne_id.value === "__new__") {
+      const nom = String(f.personne_new.value || "").trim();
+      if (!nom) { this._toast("Indique le prénom de la nouvelle personne"); throw new Error("prenom"); }
+      out.personne_id = (await this._write({ type: "bibliotheque/save", kind: "personne", item: { nom } })).id;
+    }
+    if (f.emplacement_id && f.emplacement_id.value === "__new__") {
+      const piece = String(f.loc_piece.value || "").trim(), etagere = String(f.loc_etagere.value || "").trim();
+      if (!piece && !etagere) { this._toast("Indique la pièce ou l'étagère du nouvel emplacement"); throw new Error("emplacement"); }
+      out.emplacement_id = (await this._write({ type: "bibliotheque/save", kind: "emplacement", item: { piece, etagere } })).id;
+    }
+    return out;
   }
 
   _persOptions(selected) {
     const ix = this._idx();
     return `<option value="">— Personne —</option>` + [...ix.personnes.values()].sort((a, b) => norm(a.nom).localeCompare(norm(b.nom)))
-      .map((p) => `<option value="${p.id}" ${p.id === selected ? "selected" : ""}>${esc(p.nom)}</option>`).join("");
+      .map((p) => `<option value="${p.id}" ${p.id === selected ? "selected" : ""}>${esc(p.nom)}</option>`).join("")
+      + (this.admin ? `<option value="__new__">+ Nouvelle personne…</option>` : "");
   }
 
   _uniOptions(selected, withNew = true) {
@@ -613,14 +651,15 @@ class BibliothequePanel extends HTMLElement {
     const c = d.c || {};
     const ix = this._idx();
     const series = [...ix.series.values()].sort((a, b) => norm(a.nom).localeCompare(norm(b.nom)));
-    const guessType = c.type || (/manga|shonen|shojo|seinen|kana|glenat manga|ki-oon|pika|kurokawa/i.test(`${c.collection} ${c.editeur}`) ? "manga" : (c.source ? "bd" : "bd"));
+    const guessType = c.type || (MANGA_RE.test(norm(`${c.collection} ${c.editeur}`)) ? "manga" : "bd");
     return `<h3>${d.c && (d.c.isbn || d.c.serie) ? "Ajouter ce livre" : "Saisie manuelle"}</h3>
     <form data-f="book" class="fg">
       <label class="full">Série
         <select name="serie_id" data-r="serie"><option value="">— Nouvelle série —</option>${series.map((s) => `<option value="${s.id}" ${s.id === d.serieId ? "selected" : ""}>${esc(s.nom)}</option>`).join("")}</select></label>
       <label data-new="serie">Nom de la nouvelle série<input name="serie_nom" value="${esc(c.serie || c.titre || "")}"></label>
       <label data-new="serie">Type<select name="type">${this._typeOptions(guessType)}</select></label>
-      <label data-new="serie">Propriétaire<select name="personne_id">${this._persOptions(this._lastPers || "")}</select></label>
+      <label data-new="serie">Propriétaire<select name="personne_id" data-r="new">${this._persOptions(this._lastPers || "")}</select></label>
+      ${this._newPersField()}
       <label data-new="serie">Univers<select name="univers_id" data-r="uni">${this._uniOptions(this._guessUni(c))}</select></label>
       <label data-new="serie" data-newuni>Nom du nouvel univers<input name="univers_nom" value="${esc(c.serie || c.titre || "")}" placeholder="Par défaut : le nom de la série"></label>
       <label>Édition<select name="edition_id" data-r="edition"></select></label>
@@ -632,7 +671,8 @@ class BibliothequePanel extends HTMLElement {
       <label>Auteurs<input name="auteurs" value="${esc(c.auteurs || "")}"></label>
       <label>ISBN<input name="isbn" inputmode="numeric" value="${esc(c.isbn || "")}"></label>
       <label>Année<input name="annee" value="${esc(c.annee || "")}"></label>
-      <label>Emplacement<select name="emplacement_id">${this._locOptions(c.emplacement_id || this._lastLoc || "")}</select></label>
+      <label>Emplacement<select name="emplacement_id" data-r="new">${this._locOptions(c.emplacement_id || this._lastLoc || "")}</select></label>
+      ${this._newLocFields()}
       <label class="full">Couverture (adresse de l'image)<input name="couverture" value="${esc(c.couverture || "")}"></label>
       <label class="chk full"><input type="radio" name="statut" value="possede" ${c.statut !== "envie" ? "checked" : ""}> Je l'ai
         <input type="radio" name="statut" value="envie" ${c.statut === "envie" ? "checked" : ""} style="margin-left:16px"> Envie (à acheter)</label>
@@ -675,6 +715,7 @@ class BibliothequePanel extends HTMLElement {
     edSel.innerHTML = `<option value="">— Nouvelle édition —</option>` +
       eds.map((e) => `<option value="${e.id}" ${e.id === pick ? "selected" : ""}>${esc(e.nom)}${e.editeur ? ` (${esc(e.editeur)})` : ""}</option>`).join("");
     f.querySelectorAll('[data-new="edition"]').forEach((el) => (el.style.display = edSel.value ? "none" : ""));
+    this._toggleNew(f);
     // intégrale
     const integ = f.integrale.checked;
     f.querySelector("[data-integ]").style.display = integ ? "" : "none";
@@ -691,7 +732,8 @@ class BibliothequePanel extends HTMLElement {
       <form data-f="serie" class="fg">
         <label class="full">Nom<input name="nom" required value="${esc(s.nom || "")}"></label>
         <label>Type<select name="type">${this._typeOptions(s.type || "bd")}</select></label>
-        <label>Propriétaire<select name="personne_id">${this._persOptions(s.personne_id)}</select></label>
+        <label>Propriétaire<select name="personne_id" data-r="new">${this._persOptions(s.personne_id)}</select></label>
+        ${this._newPersField()}
         <label>Univers<select name="univers_id">${this._uniOptions(s.univers_id, false)}</select></label>
         <label>Auteurs<input name="auteurs" value="${esc(s.auteurs || "")}"></label>
         <label class="full">Notes<textarea name="notes" rows="3">${esc(s.notes || "")}</textarea></label>
@@ -731,9 +773,11 @@ class BibliothequePanel extends HTMLElement {
         <label>Auteurs<input name="auteurs" value="${esc(v.auteurs || "")}" ${ro}></label>
         <label>ISBN<input name="isbn" value="${esc(v.isbn || "")}" ${ro}></label>
         <label>Année<input name="annee" value="${esc(v.annee || "")}" ${ro}></label>
-        <label>Emplacement<select name="emplacement_id" ${ro}>${this._locOptions(v.emplacement_id)}</select></label>
+        <label>Emplacement<select name="emplacement_id" data-r="new" ${ro}>${this._locOptions(v.emplacement_id)}</select></label>
+        ${this._newLocFields()}
         <label>Statut<select name="statut" ${ro}>${Object.entries(STATUTS).map(([k, l]) => `<option value="${k}" ${k === v.statut ? "selected" : ""}>${l}</option>`).join("")}</select></label>
-        <label class="full">Couverture<input name="couverture" value="${esc(v.couverture || "")}" ${ro}></label>
+        <label class="full">Couverture (adresse de l'image, vide = recherche automatique)<input name="couverture" value="${esc(v.couverture || "")}" ${ro}></label>
+        ${admin && v.isbn ? `<div style="grid-column:1/-1"><button class="b s" type="button" data-a="cover" data-id="${v.id}">Rechercher la couverture</button></div>` : ""}
         ${v.contient ? `<div class="muted full" style="grid-column:1/-1">Intégrale : contient les tomes ${v.contient.de} à ${v.contient.a} de « ${esc((ix.editions.get(v.contient.edition_id) || {}).nom || "?")} ».</div>` : ""}
         <label class="full">Notes<textarea name="notes" rows="2" ${ro}>${esc(v.notes || "")}</textarea></label>
         <div class="acts" style="grid-column:1/-1">
@@ -793,6 +837,7 @@ class BibliothequePanel extends HTMLElement {
       if (this._dialog) this._dialog.editionId = "";
       this._syncBookForm();
     } else if (r === "edition" || r === "integ" || r === "uni") this._syncBookForm();
+    else if (r === "new") this._toggleNew(ev.target.form);
   }
 
   async _onClick(ev) {
@@ -839,24 +884,25 @@ class BibliothequePanel extends HTMLElement {
         case "delSerie": {
           const s = ix.series.get(this._serieId);
           if (!confirm(`Supprimer la série « ${s.nom} » avec toutes ses éditions et tous ses tomes ?`)) break;
-          await this._write({ type: "bibliotheque/delete", kind: "serie", id: s.id }, "Série supprimée");
+          await this._write({ type: "bibliotheque/delete", kind: "serie", item_id: s.id }, "Série supprimée");
           this._setView("collection");
           break;
         }
         case "delEdition": {
           const e = ix.editions.get(id);
           if (!confirm(`Supprimer l'édition « ${e.nom} » et ses tomes ?`)) break;
-          await this._write({ type: "bibliotheque/delete", kind: "edition", id }, "Édition supprimée");
+          await this._write({ type: "bibliotheque/delete", kind: "edition", item_id: id }, "Édition supprimée");
           break;
         }
         case "delTome": {
           const v = ix.d.volumes.find((x) => x.id === id);
           if (!confirm(`Supprimer « ${this._volLabel(ix, v)} » ?`)) break;
-          await this._write({ type: "bibliotheque/delete", kind: "tome", id }, "Tome supprimé");
+          await this._write({ type: "bibliotheque/delete", kind: "tome", item_id: id }, "Tome supprimé");
           if (this._dialog?.kind === "tome") this._closeDialog();
           break;
         }
-        case "acquis": await this._write({ type: "bibliotheque/set_statut", id, statut: "possede" }, "Bien noté : tu l'as !"); break;
+        case "cover": await this._write({ type: "bibliotheque/cover", item_id: id }, "Recherche de la couverture lancée"); this._closeDialog(); break;
+        case "acquis": await this._write({ type: "bibliotheque/set_statut", item_id: id, statut: "possede" }, "Bien noté : tu l'as !"); break;
         case "rename": {
           const kind = el.dataset.k;
           const item = kind === "personne" ? ix.personnes.get(id) : ix.univers.get(id);
@@ -869,14 +915,14 @@ class BibliothequePanel extends HTMLElement {
           const item = kind === "personne" ? ix.personnes.get(id) : ix.univers.get(id);
           const msg = kind === "personne" ? `Supprimer « ${item.nom} » ? Ses séries n'auront plus de propriétaire.` : `Supprimer l'univers « ${item.nom} » ?`;
           if (!confirm(msg)) break;
-          await this._write({ type: "bibliotheque/delete", kind, id }, "Supprimé");
+          await this._write({ type: "bibliotheque/delete", kind, item_id: id }, "Supprimé");
           break;
         }
         case "editLoc": this._dialog = { kind: "loc", item: ix.locations.get(id) }; this._renderDialog(); break;
         case "delLoc": {
           const l = ix.locations.get(id);
           if (!confirm(`Supprimer l'emplacement « ${this._locLabel(l)} » ? Les livres resteront, sans emplacement.`)) break;
-          await this._write({ type: "bibliotheque/delete", kind: "emplacement", id }, "Emplacement supprimé");
+          await this._write({ type: "bibliotheque/delete", kind: "emplacement", item_id: id }, "Emplacement supprimé");
           break;
         }
       }
@@ -908,8 +954,9 @@ class BibliothequePanel extends HTMLElement {
         return;
       }
       if (kind === "serie") {
+        const nw = await this._createNew(f);
         const item = { ...(this._dialog.item || {}), nom: val("nom"), type: val("type"), auteurs: val("auteurs"), notes: val("notes"),
-          personne_id: val("personne_id") || null, univers_id: val("univers_id") || null };
+          personne_id: nw.personne_id || val("personne_id") || null, univers_id: val("univers_id") || null };
         await this._write({ type: "bibliotheque/save", kind: "serie", item }, "Série enregistrée");
         this._closeDialog();
         return;
@@ -921,22 +968,25 @@ class BibliothequePanel extends HTMLElement {
         return;
       }
       if (kind === "tome") {
+        const nw = await this._createNew(f);
         const v = this._dialog.item;
         const item = { ...v, edition_id: val("edition_id"), numero: val("numero"), titre: val("titre"), auteurs: val("auteurs"), isbn: val("isbn") || null,
-          annee: val("annee"), emplacement_id: val("emplacement_id") || null, statut: val("statut"), couverture: val("couverture"), notes: val("notes") };
+          annee: val("annee"), emplacement_id: nw.emplacement_id || val("emplacement_id") || null, statut: val("statut"), couverture: val("couverture"), notes: val("notes") };
         await this._write({ type: "bibliotheque/save", kind: "tome", item }, "Tome enregistré");
         this._closeDialog();
         return;
       }
       if (kind === "book") {
+        if (!val("serie_id") && !val("serie_nom")) { this._toast("Indique le nom de la série"); return; }
+        const nw = await this._createNew(f);
         const livre = {
           numero: val("numero"), titre: val("titre"), auteurs: val("auteurs"), isbn: val("isbn") || null, annee: val("annee"),
-          couverture: val("couverture"), emplacement_id: val("emplacement_id") || null, statut: f.statut.value,
+          couverture: val("couverture"), emplacement_id: nw.emplacement_id || val("emplacement_id") || null, statut: f.statut.value,
         };
         if (val("serie_id")) livre.serie_id = val("serie_id");
         else {
           livre.serie_nom = val("serie_nom"); livre.type = val("type");
-          livre.personne_id = val("personne_id") || null;
+          livre.personne_id = nw.personne_id || val("personne_id") || null;
           if (val("univers_id")) livre.univers_id = val("univers_id");
           else livre.univers_nom = val("univers_nom") || livre.serie_nom;
           this._lastPers = livre.personne_id || "";

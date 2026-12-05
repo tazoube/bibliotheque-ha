@@ -108,6 +108,14 @@ class ModelTests(unittest.TestCase):
         self.assertEqual(found[0]["serie_id"], tintin["id"])
         self.assertEqual(self.lib.search("9782723488525")[0]["serie_id"], self.serie["id"])
 
+    def test_cover_flag_reset_on_change(self):
+        vol = self.lib.data["volumes"][0]
+        vol["couverture_cherchee"] = True
+        self.lib.save_volume({**vol}, allow_duplicate=True)
+        self.assertTrue(self.lib.volume(vol["id"])["couverture_cherchee"])
+        self.lib.save_volume({**vol, "couverture": ""}, allow_duplicate=True)
+        self.assertFalse(self.lib.volume(vol["id"])["couverture_cherchee"])
+
     def test_delete_location_clears_volumes(self):
         loc = self.lib.save_location({"piece": "Salon", "etagere": "Kallax haut"})
         vol = self.lib.data["volumes"][0]
