@@ -777,7 +777,9 @@ class BibliothequePanel extends HTMLElement {
         ${this._newLocFields()}
         <label>Statut<select name="statut" ${ro}>${Object.entries(STATUTS).map(([k, l]) => `<option value="${k}" ${k === v.statut ? "selected" : ""}>${l}</option>`).join("")}</select></label>
         <label class="full">Couverture (adresse de l'image, vide = recherche automatique)<input name="couverture" value="${esc(v.couverture || "")}" ${ro}></label>
-        ${admin && v.isbn ? `<div style="grid-column:1/-1"><button class="b s" type="button" data-a="cover" data-id="${v.id}">Rechercher la couverture</button></div>` : ""}
+        ${admin ? `<div style="grid-column:1/-1" class="row">
+          ${v.isbn ? `<button class="b s" type="button" data-a="cover" data-id="${v.id}">Rechercher la couverture</button>` : ""}
+          ${v.couverture ? `<button class="b s d" type="button" data-a="coverBad" data-id="${v.id}">Mauvaise image</button>` : ""}</div>` : ""}
         ${v.contient ? `<div class="muted full" style="grid-column:1/-1">Intégrale : contient les tomes ${v.contient.de} à ${v.contient.a} de « ${esc((ix.editions.get(v.contient.edition_id) || {}).nom || "?")} ».</div>` : ""}
         <label class="full">Notes<textarea name="notes" rows="2" ${ro}>${esc(v.notes || "")}</textarea></label>
         <div class="acts" style="grid-column:1/-1">
@@ -901,6 +903,7 @@ class BibliothequePanel extends HTMLElement {
           if (this._dialog?.kind === "tome") this._closeDialog();
           break;
         }
+        case "coverBad": await this._write({ type: "bibliotheque/cover_reject", item_id: id }, "Image refusée, recherche d'une autre couverture"); this._closeDialog(); break;
         case "cover": await this._write({ type: "bibliotheque/cover", item_id: id }, "Recherche de la couverture lancée"); this._closeDialog(); break;
         case "acquis": await this._write({ type: "bibliotheque/set_statut", item_id: id, statut: "possede" }, "Bien noté : tu l'as !"); break;
         case "rename": {

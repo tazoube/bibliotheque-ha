@@ -59,6 +59,10 @@ def ark_from_url(url: str | None) -> str | None:
 _EXT = {"image/jpeg": "jpg", "image/jpg": "jpg", "image/png": "png", "image/gif": "gif", "image/webp": "webp"}
 
 
+def digest(data: bytes) -> str:
+    return hashlib.sha1(data).hexdigest()
+
+
 def _digest(data: bytes) -> str:
     return hashlib.sha1(data).hexdigest()
 
@@ -84,13 +88,22 @@ async def _blank_hash(session: aiohttp.ClientSession, source: str) -> str | None
 
 
 async def _download(
-    session: aiohttp.ClientSession, url: str, trace: list | None = None, source: str = ""
+    session: aiohttp.ClientSession,
+    url: str,
+    trace: list | None = None,
+    source: str = "",
+    rejected: set[str] | None = None,
 ) -> tuple[bytes, str] | None:
     status, ctype, data, error = await _fetch(session, url)
     note: dict[str, Any] = {"url": url, "status": status, "type": ctype, "octets": len(data)}
     if error:
         note["erreur"] = error
     ok = bool(data) and ctype.startswith("image/") and len(data) >= MIN_BYTES
+    if data:
+        note["sha1"] = _digest(data)
+    if ok and rejected and note["sha1"] in rejected:
+        ok = False
+        note["rejetee"] = True
     if ok and source:
         blank = await _blank_hash(session, source)
         if blank and _digest(data) == blank:
@@ -108,6 +121,7 @@ async def find_cover(
     isbn: str | None,
     ark: str | None,
     trace: list | None = None,
+    rejected: set[str] | None = None,
 ) -> dict[str, Any] | None:
     """Cherche une couverture : BnF, Google Books, Open Library.
 
@@ -116,16 +130,16 @@ async def find_cover(
     if not ark and isbn:
         ark = await _bnf_ark(session, isbn, trace)
     if ark:
-        found = await _download(session, BNF_COVER.format(ark=ark), trace, "bnf")
+        found = await _download(session, BNF_COVER.format(ark=ark), trace, "bnf", rejected)
         if found:
-            return {"source": "bnf", "data": found[0], "ext": found[1]}
+            return {"source": "bnf", "data": found[0], "ext": found[1], "sha1": _digest(found[0])}
     if isbn:
-        found = await _download(session, GOOGLE_COVER.format(isbn=isbn), trace, "google")
+        found = await _download(session, GOOGLE_COVER.format(isbn=isbn), trace, "google", rejected)
         if found:
-            return {"source": "google", "data": found[0], "ext": found[1]}
-        found = await _download(session, OL_COVER.format(isbn=isbn), trace)
+            return {"source": "google", "data": found[0], "ext": found[1], "sha1": _digest(found[0])}
+        found = await _download(session, OL_COVER.format(isbn=isbn), trace, "", rejected)
         if found:
-            return {"source": "openlibrary", "data": found[0], "ext": found[1]}
+            return {"source": "openlibrary", "data": found[0], "ext": found[1], "sha1": _digest(found[0])}
     return None
 
 

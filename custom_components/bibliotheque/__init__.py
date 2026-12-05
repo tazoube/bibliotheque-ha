@@ -104,22 +104,62 @@ class BibliothequeRuntime:
             volume = next((v for v in self.library.data["volumes"] if _needs_cover(v)), None)
             if volume is None:
                 return
+            rejected = set(self.library.data["couvertures_rejetees"])
             found = await covers.find_cover(
-                session, volume.get("isbn"), covers.ark_from_url(volume.get("couverture"))
+                session,
+                volume.get("isbn"),
+                covers.ark_from_url(volume.get("couverture")),
+                rejected=rejected,
             )
             current = self.library._find("volumes", volume["id"])
             if current is None:
                 continue
             if found:
+                # Même image que pour un AUTRE livre : c'est une couverture générique.
+                twins = [
+                    v for v in self.library.data["volumes"]
+                    if v.get("couverture_sha1") == found["sha1"] and v.get("isbn") != current.get("isbn")
+                ]
+                if twins:
+                    self._reject_hash(found["sha1"])
+                    continue
                 name = f"{current.get('isbn') or current['id']}.{found['ext']}"
                 await self.hass.async_add_executor_job(_write_file, folder, name, found["data"])
                 current["couverture"] = f"{covers.LOCAL_PREFIX}{name}?v={int(time.time())}"
+                current["couverture_sha1"] = found["sha1"]
                 _LOGGER.debug("Couverture %s trouvée (%s)", name, found["source"])
             elif covers.is_auto_url(current.get("couverture")):
                 current["couverture"] = ""
             current["couverture_cherchee"] = True
             self.store.async_delay_save(lambda: self.library.data, 1)
             async_dispatcher_send(self.hass, SIGNAL_UPDATED)
+
+    def _reject_hash(self, sha1: str) -> None:
+        """Image refusée : plus jamais utilisée, les tomes concernés sont recherchés à nouveau."""
+        if sha1 not in self.library.data["couvertures_rejetees"]:
+            self.library.data["couvertures_rejetees"].append(sha1)
+        for vol in self.library.data["volumes"]:
+            if vol.get("couverture_sha1") == sha1:
+                vol["couverture"] = ""
+                vol["couverture_sha1"] = None
+                vol["couverture_cherchee"] = False
+
+    async def reject_cover(self, volume_id: str) -> None:
+        """« Mauvaise image » : refuse l'image de ce tome et cherche ailleurs."""
+        volume = self.library.volume(volume_id)
+        sha1 = volume.get("couverture_sha1")
+        url = volume.get("couverture") or ""
+        if not sha1 and url.startswith(covers.LOCAL_PREFIX):
+            name = url[len(covers.LOCAL_PREFIX):].split("?")[0]
+            path = Path(self.hass.config.path(COVERS_DIR)) / name
+            data = await self.hass.async_add_executor_job(_read_file, path)
+            sha1 = covers.digest(data) if data else None
+        if sha1:
+            self._reject_hash(sha1)
+        volume["couverture"] = ""
+        volume["couverture_sha1"] = None
+        volume["couverture_cherchee"] = False
+        self.changed()
 
     def retry_cover(self, volume_id: str) -> None:
         volume = self.library.volume(volume_id)
@@ -129,6 +169,13 @@ class BibliothequeRuntime:
             volume["couverture"] = ""
         volume["couverture_cherchee"] = False
         self.changed()
+
+
+def _read_file(path: Path) -> bytes | None:
+    try:
+        return path.read_bytes()
+    except OSError:
+        return None
 
 
 def _write_file(folder: Path, name: str, data: bytes) -> None:

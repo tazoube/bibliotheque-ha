@@ -40,6 +40,7 @@ def async_register_websocket(hass: HomeAssistant) -> None:
         ws_set_statut,
         ws_cover,
         ws_cover_test,
+        ws_cover_reject,
     ):
         websocket_api.async_register_command(hass, handler)
 
@@ -211,3 +212,18 @@ async def ws_cover_test(hass, connection, msg) -> None:
     connection.send_result(
         msg["id"], {"trouve": found["source"] if found else None, "essais": trace}
     )
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/cover_reject", vol.Required("item_id"): str}
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_cover_reject(hass, connection, msg) -> None:
+    """« Mauvaise image » : l'image est refusée pour tous les livres, recherche ailleurs."""
+    try:
+        await _runtime(hass).reject_cover(msg["item_id"])
+    except BibliothequeError as err:
+        connection.send_error(msg["id"], err.code, err.message)
+        return
+    connection.send_result(msg["id"], {"ok": True})

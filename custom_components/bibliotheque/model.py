@@ -60,7 +60,10 @@ def _opt_int(value: Any) -> int | None:
 
 
 def empty_data() -> dict[str, list]:
-    return {"personnes": [], "univers": [], "series": [], "editions": [], "volumes": [], "locations": []}
+    return {
+        "personnes": [], "univers": [], "series": [], "editions": [], "volumes": [], "locations": [],
+        "couvertures_rejetees": [],
+    }
 
 
 class Library:
@@ -260,6 +263,7 @@ class Library:
             "contient": self._contient(payload.get("contient")),
             "notes": _text(payload.get("notes"), 2000),
             "couverture_cherchee": bool(payload.get("couverture_cherchee")),
+            "couverture_sha1": payload.get("couverture_sha1") or None,
         }
         existing = self.find_volume_by_isbn(isbn) if isbn else None
         if payload.get("id"):
@@ -271,6 +275,7 @@ class Library:
                 volume["edition_id"] = payload["edition_id"]
             if fields["couverture"] != volume.get("couverture") or fields["isbn"] != volume.get("isbn"):
                 fields["couverture_cherchee"] = False
+                fields["couverture_sha1"] = None
             if fields["statut"] == STATUT_POSSEDE and volume.get("statut") == STATUT_ENVIE:
                 volume["ajoute_le"] = _now()
             volume.update(fields)
