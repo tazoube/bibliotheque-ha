@@ -173,6 +173,7 @@ class Library:
             "univers_id": univers_id,
             "auteurs": _text(payload.get("auteurs"), 500),
             "notes": _text(payload.get("notes"), 2000),
+            "lien": _url(payload["lien"]) if "lien" in payload else (existing or {}).get("lien", ""),
         }
         if payload.get("id"):
             serie = self.series(payload["id"])

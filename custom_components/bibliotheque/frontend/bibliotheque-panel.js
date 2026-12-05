@@ -338,7 +338,7 @@ class BibliothequePanel extends HTMLElement {
     const head = `<div class="panel">
       <div class="row"><button class="b s" data-a="tab" data-v="collection">← Collection</button><span class="sp"></span>
         <a class="b s" style="text-decoration:none" target="_blank" rel="noopener noreferrer"
-          href="https://www.bedetheque.com/search/tout?RechTexte=${encodeURIComponent(s.nom)}">Voir sur Bédéthèque ↗</a>
+          href="${esc(this._bdtLink(ix, s, eds))}">Voir sur Bédéthèque ↗</a>
         ${admin ? `<button class="b s" data-a="editSerie">Modifier</button><button class="b s" data-a="addEdition">+ Édition</button><button class="b s d" data-a="delSerie">Supprimer</button>` : ""}</div>
       <h2 style="margin-top:10px">${esc(s.nom)}</h2>
       <div class="muted"><span class="badge">${TYPES[s.type] || s.type}</span>${esc(s.auteurs || "")}</div>
@@ -347,6 +347,17 @@ class BibliothequePanel extends HTMLElement {
     </div>`;
     if (!eds.length) return head + `<div class="empty">Aucune édition. ${admin ? `<button class="b" data-a="addEdition">+ Édition</button>` : ""}</div>`;
     return head + eds.map((e) => this._vEdition(ix, s, e)).join("");
+  }
+
+  _bdtLink(ix, s, eds) {
+    // 1) lien enregistré sur la série ; 2) recherche par ISBN d'un tome ; 3) recherche par nom.
+    if (s.lien && /^https?:\/\//.test(s.lien)) return s.lien;
+    const isbn = eds.flatMap((e) => ix.volByEd.get(e.id) || []).map((v) => v.isbn).find(Boolean) || "";
+    // La Bédéthèque range les articles à la fin : « Aventures de Kirby (Les) ».
+    const nom = String(s.nom || "").replace(/^(les|le|la|l'|l’|un|une|des)\s*/i, "");
+    const q = new URLSearchParams({ RechIdSerie: "", RechSerie: isbn ? "" : nom, RechTitre: "", RechIdAuteur: "", RechAuteur: "",
+      RechEditeur: "", RechCollection: "", RechOrigine: "", RechDL: "", RechISBN: isbn, RechEO: "0" });
+    return `https://m.bedetheque.com/album?${q.toString()}`;
   }
 
   _coveredBy(ix, editionId) {
@@ -738,6 +749,7 @@ class BibliothequePanel extends HTMLElement {
         ${this._newPersField()}
         <label>Univers<select name="univers_id">${this._uniOptions(s.univers_id, false)}</select></label>
         <label>Auteurs<input name="auteurs" value="${esc(s.auteurs || "")}"></label>
+        <label class="full">Lien Bédéthèque (facultatif)<input name="lien" value="${esc(s.lien || "")}" placeholder="https://www.bedetheque.com/serie-…html"></label>
         <label class="full">Notes<textarea name="notes" rows="3">${esc(s.notes || "")}</textarea></label>
         <div class="acts" style="grid-column:1/-1"><button class="b" type="button" data-a="close">Annuler</button><button class="b p" type="submit">Enregistrer</button></div>
       </form>`;
@@ -999,7 +1011,7 @@ class BibliothequePanel extends HTMLElement {
       if (kind === "serie") {
         const nw = await this._createNew(f);
         const item = { ...(this._dialog.item || {}), nom: val("nom"), type: val("type"), auteurs: val("auteurs"), notes: val("notes"),
-          personne_id: nw.personne_id || val("personne_id") || null, univers_id: val("univers_id") || null };
+          personne_id: nw.personne_id || val("personne_id") || null, univers_id: val("univers_id") || null, lien: val("lien") };
         await this._write({ type: "bibliotheque/save", kind: "serie", item }, "Série enregistrée");
         this._closeDialog();
         return;
