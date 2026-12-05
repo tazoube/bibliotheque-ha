@@ -337,6 +337,8 @@ class BibliothequePanel extends HTMLElement {
     const admin = this.admin;
     const head = `<div class="panel">
       <div class="row"><button class="b s" data-a="tab" data-v="collection">← Collection</button><span class="sp"></span>
+        <a class="b s" style="text-decoration:none" target="_blank" rel="noopener noreferrer"
+          href="https://www.bedetheque.com/search/tout?RechTexte=${encodeURIComponent(s.nom)}">Voir sur Bédéthèque ↗</a>
         ${admin ? `<button class="b s" data-a="editSerie">Modifier</button><button class="b s" data-a="addEdition">+ Édition</button><button class="b s d" data-a="delSerie">Supprimer</button>` : ""}</div>
       <h2 style="margin-top:10px">${esc(s.nom)}</h2>
       <div class="muted"><span class="badge">${TYPES[s.type] || s.type}</span>${esc(s.auteurs || "")}</div>
