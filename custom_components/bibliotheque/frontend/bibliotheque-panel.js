@@ -1,0 +1,866 @@
+// Bibliothèque — panneau de gestion (séries, éditions, tomes, envies, emplacements)
+const TYPES = { bd: "BD", manga: "Manga", comics: "Comics", roman: "Roman", autre: "Autre" };
+const STATUTS = { possede: "Possédé", envie: "Envie" };
+
+const esc = (v) =>
+  String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const norm = (v) =>
+  String(v ?? "").normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+const isInt = (v) => /^\d+$/.test(String(v ?? "").trim());
+const numKey = (v) => {
+  const s = String(v ?? "").trim().replace(",", ".");
+  const n = parseFloat(s);
+  return isNaN(n) || !/^\d/.test(s) ? [1, 0, norm(s)] : [0, n, s];
+};
+const cmpNum = (a, b) => {
+  const x = numKey(a), y = numKey(b);
+  return x[0] - y[0] || x[1] - y[1] || String(x[2]).localeCompare(String(y[2]));
+};
+const isbnOk = (raw) => {
+  const t = String(raw || "").replace(/[^0-9Xx]/g, "").toUpperCase();
+  if (t.length === 13 && /^\d+$/.test(t)) return /^97[89]/.test(t);
+  return t.length === 10 && /^\d{9}[\dX]$/.test(t);
+};
+
+const STYLE = `
+:host{display:block;min-height:100vh;background:var(--primary-background-color);color:var(--primary-text-color);font-family:var(--ha-font-family-body,Roboto,sans-serif)}
+*{box-sizing:border-box}
+header{position:sticky;top:0;z-index:3;display:flex;align-items:center;gap:8px;padding:0 12px;height:56px;background:var(--app-header-background-color,var(--primary-color));color:var(--app-header-text-color,#fff)}
+header h1{font-size:20px;font-weight:400;margin:0 12px 0 4px;white-space:nowrap}
+header .tabs{display:flex;gap:2px;overflow-x:auto;flex:1}
+header .tab{background:none;border:none;color:inherit;opacity:.75;padding:8px 12px;font-size:14px;cursor:pointer;border-bottom:2px solid transparent;white-space:nowrap}
+header .tab.on{opacity:1;border-bottom-color:currentColor}
+.iconbtn{background:none;border:none;color:inherit;cursor:pointer;font-size:22px;padding:6px;line-height:1}
+main{padding:16px;max-width:1400px;margin:0 auto}
+.toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:14px}
+input,select,textarea{font:inherit;color:var(--primary-text-color);background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:8px;padding:9px 10px;min-width:0}
+input:focus,select:focus,textarea:focus{outline:2px solid var(--primary-color);outline-offset:-1px}
+.grow{flex:1;min-width:180px}
+button.b{font:inherit;font-size:14px;border-radius:8px;border:1px solid var(--divider-color);background:var(--card-background-color);color:var(--primary-text-color);padding:8px 14px;cursor:pointer;white-space:nowrap}
+button.b.p{background:var(--primary-color);border-color:var(--primary-color);color:var(--text-primary-color,#fff)}
+button.b.d{color:var(--error-color,#db4437);border-color:var(--error-color,#db4437)}
+button.b.s{padding:4px 10px;font-size:13px}
+button.b:disabled{opacity:.5;cursor:default}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{border:1px solid var(--divider-color);background:var(--card-background-color);color:var(--primary-text-color);border-radius:16px;padding:5px 12px;font-size:13px;cursor:pointer}
+.chip.on{background:var(--primary-color);color:var(--text-primary-color,#fff);border-color:var(--primary-color)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:14px}
+.card{background:var(--card-background-color);border-radius:12px;box-shadow:var(--ha-card-box-shadow,0 1px 3px rgba(0,0,0,.2));overflow:hidden;cursor:pointer;display:flex;flex-direction:column}
+.card .cov{aspect-ratio:2/3;background:var(--secondary-background-color);display:flex;align-items:center;justify-content:center;overflow:hidden}
+.card .cov img{width:100%;height:100%;object-fit:cover}
+.ph{font-size:30px;font-weight:600;color:var(--secondary-text-color);text-transform:uppercase}
+.card .inf{padding:8px 10px}
+.card .t{font-weight:500;font-size:14px;line-height:1.25;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.muted{color:var(--secondary-text-color);font-size:12.5px}
+.badge{display:inline-block;font-size:11px;padding:1px 7px;border-radius:10px;background:var(--secondary-background-color);color:var(--secondary-text-color);margin-right:4px}
+.badge.m{background:rgba(255,152,0,.18);color:var(--warning-color,#ff9800)}
+.badge.ok{background:rgba(76,175,80,.18);color:var(--success-color,#4caf50)}
+.panel{background:var(--card-background-color);border-radius:12px;box-shadow:var(--ha-card-box-shadow,0 1px 3px rgba(0,0,0,.2));padding:14px 16px;margin-bottom:14px}
+.panel h2{margin:0;font-size:20px;font-weight:500}
+.panel h3{margin:0;font-size:16px;font-weight:500}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.sp{flex:1}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(74px,1fr));gap:8px;margin-top:12px}
+.tile{position:relative;aspect-ratio:2/3;border-radius:6px;overflow:hidden;display:flex;align-items:center;justify-content:center;font-weight:600;font-size:15px;cursor:pointer;background:var(--secondary-background-color);border:2px solid transparent}
+.tile img{width:100%;height:100%;object-fit:cover}
+.tile .n{position:absolute;left:3px;bottom:3px;background:rgba(0,0,0,.65);color:#fff;font-size:11px;padding:1px 5px;border-radius:4px}
+.tile.miss{border:2px dashed var(--divider-color);color:var(--secondary-text-color);background:transparent}
+.tile.wish{border:2px dashed var(--warning-color,#ff9800);color:var(--warning-color,#ff9800);background:rgba(255,152,0,.08)}
+.tile.cov2{border:2px solid var(--success-color,#4caf50);color:var(--success-color,#4caf50);background:rgba(76,175,80,.08);font-size:11px;text-align:center;padding:3px}
+.tile.own{border-color:var(--success-color,#4caf50)}
+.legend{display:flex;gap:12px;flex-wrap:wrap;margin-top:8px}
+.list .it{display:flex;gap:12px;align-items:center;padding:10px 0;border-bottom:1px solid var(--divider-color)}
+.list .it:last-child{border-bottom:none}
+.thumb{width:48px;height:72px;flex:none;border-radius:4px;background:var(--secondary-background-color);overflow:hidden;display:flex;align-items:center;justify-content:center}
+.thumb img{width:100%;height:100%;object-fit:cover}
+.it .txt{flex:1;min-width:0}
+.it .txt b{font-weight:500}
+.err{color:var(--error-color,#db4437);margin:8px 0}
+.warn{background:rgba(255,152,0,.12);color:var(--primary-text-color);border-left:3px solid var(--warning-color,#ff9800);padding:8px 10px;border-radius:4px;margin:8px 0}
+.empty{padding:40px 10px;text-align:center;color:var(--secondary-text-color)}
+.spin{display:inline-block;width:16px;height:16px;border:2px solid var(--divider-color);border-top-color:var(--primary-color);border-radius:50%;animation:r 0.8s linear infinite;vertical-align:middle}
+@keyframes r{to{transform:rotate(360deg)}}
+.ov{position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:10;display:flex;align-items:flex-start;justify-content:center;padding:24px 8px;overflow-y:auto}
+.dlg{background:var(--card-background-color);border-radius:14px;width:100%;max-width:640px;padding:18px 18px 14px;box-shadow:0 8px 30px rgba(0,0,0,.4)}
+.dlg h3{margin:0 0 12px;font-size:18px;font-weight:500}
+.fg{display:grid;grid-template-columns:1fr 1fr;gap:10px 12px}
+.fg label{display:flex;flex-direction:column;gap:4px;font-size:12.5px;color:var(--secondary-text-color)}
+.fg label.full{grid-column:1/-1}
+.fg fieldset{grid-column:1/-1;border:1px solid var(--divider-color);border-radius:10px;padding:10px 12px}
+.fg legend{font-size:12.5px;color:var(--secondary-text-color);padding:0 4px}
+.chk{flex-direction:row!important;align-items:center;gap:8px!important;color:var(--primary-text-color)!important;font-size:14px!important}
+.acts{display:flex;gap:8px;justify-content:flex-end;margin-top:16px;flex-wrap:wrap}
+.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:#323232;color:#fff;padding:10px 16px;border-radius:8px;z-index:20;font-size:14px;max-width:90vw}
+.stats{display:flex;gap:18px;flex-wrap:wrap;margin-bottom:14px}
+.stats div{font-size:13px;color:var(--secondary-text-color)}
+.stats b{display:block;font-size:22px;color:var(--primary-text-color);font-weight:500}
+@media(max-width:600px){.tiles{grid-template-columns:repeat(auto-fill,minmax(52px,1fr));gap:6px}.fg{grid-template-columns:1fr}main{padding:10px}.grid{grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:10px}}
+`;
+
+class BibliothequePanel extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._data = null;
+    this._view = "collection";
+    this._serieId = null;
+    this._filter = { q: "", type: "" };
+    this._localHits = null;
+    this._add = { mode: "isbn", isbn: "", query: "", loading: false, result: null, error: "" };
+    this._dialog = null;
+  }
+
+  set hass(hass) {
+    const first = !this._hass;
+    this._hass = hass;
+    if (first) {
+      this._render();
+      this._subscribe();
+    }
+  }
+  get hass() { return this._hass; }
+  set narrow(v) { this._narrow = v; }
+  set panel(v) { this._panel = v; }
+  set route(v) { this._route = v; }
+
+  connectedCallback() { if (this._hass && !this._unsub) this._subscribe(); }
+  disconnectedCallback() {
+    if (this._unsub) { this._unsub.then((u) => u && u()).catch(() => {}); this._unsub = null; }
+  }
+
+  get admin() { return !!this._hass?.user?.is_admin; }
+
+  _subscribe() {
+    if (!this._hass?.connection || this._unsub) return;
+    this._unsub = this._hass.connection
+      .subscribeMessage((data) => { this._data = data; this._renderMain(); }, { type: "bibliotheque/subscribe" })
+      .catch((e) => { this._fatal = e.message || String(e); this._unsub = null; this._renderMain(); });
+  }
+
+  _ws(msg) { return this._hass.callWS(msg); }
+
+  _toast(text) {
+    const old = this.shadowRoot.querySelector(".toast");
+    if (old) old.remove();
+    const el = document.createElement("div");
+    el.className = "toast";
+    el.textContent = text;
+    this.shadowRoot.appendChild(el);
+    setTimeout(() => el.remove(), 3500);
+  }
+
+  async _write(msg, okText) {
+    try {
+      const res = await this._ws(msg);
+      if (okText) this._toast(okText);
+      return res;
+    } catch (e) {
+      this._toast("Erreur : " + (e.message || e.code || e));
+      throw e;
+    }
+  }
+
+  // ------------------------------------------------------------ données
+
+  _idx() {
+    const d = this._data || { series: [], editions: [], volumes: [], locations: [], manquants: {}, stats: {} };
+    const series = new Map(d.series.map((s) => [s.id, s]));
+    const editions = new Map(d.editions.map((e) => [e.id, e]));
+    const edBySerie = new Map();
+    d.editions.forEach((e) => { if (!edBySerie.has(e.serie_id)) edBySerie.set(e.serie_id, []); edBySerie.get(e.serie_id).push(e); });
+    const volByEd = new Map();
+    d.volumes.forEach((v) => { if (!volByEd.has(v.edition_id)) volByEd.set(v.edition_id, []); volByEd.get(v.edition_id).push(v); });
+    const locations = new Map(d.locations.map((l) => [l.id, l]));
+    return { d, series, editions, edBySerie, volByEd, locations };
+  }
+
+  _serieInfo(ix, serie) {
+    const eds = ix.edBySerie.get(serie.id) || [];
+    let owned = 0, wish = 0, miss = 0, cover = "";
+    eds.forEach((e) => {
+      (ix.volByEd.get(e.id) || []).forEach((v) => {
+        if (v.statut === "possede") { owned++; if (!cover && v.couverture) cover = v.couverture; }
+        else wish++;
+      });
+      miss += (ix.d.manquants[e.id] || []).length;
+    });
+    return { eds, owned, wish, miss, cover };
+  }
+
+  _locLabel(l) { return l ? [l.piece, l.etagere].filter(Boolean).join(" – ") : ""; }
+
+  _volLabel(ix, v) {
+    const e = ix.editions.get(v.edition_id) || {};
+    const s = ix.series.get(e.serie_id) || {};
+    let t = s.nom || "?";
+    if (v.numero) t += ` T.${v.numero}`;
+    if (v.titre && norm(v.titre) !== norm(s.nom)) t += ` – ${v.titre}`;
+    if (e.nom && norm(e.nom) !== "originale") t += ` (${e.nom})`;
+    return t;
+  }
+
+  // ------------------------------------------------------------ rendu
+
+  _render() {
+    const tabs = [
+      ["collection", "Collection"],
+      ["ajout", "Ajouter"],
+      ["envies", "Envies"],
+      ["emplacements", "Emplacements"],
+    ].filter(([k]) => this.admin || (k !== "ajout" && k !== "emplacements"));
+    const active = this._view === "serie" ? "collection" : this._view;
+    this.shadowRoot.innerHTML = `<style>${STYLE}</style>
+      <header>
+        <button class="iconbtn" data-a="menu" title="Menu">☰</button>
+        <h1>Bibliothèque</h1>
+        <div class="tabs">${tabs.map(([k, l]) => `<button class="tab ${k === active ? "on" : ""}" data-a="tab" data-v="${k}">${l}</button>`).join("")}</div>
+      </header>
+      <main id="main"></main>`;
+    this.shadowRoot.addEventListener("click", (ev) => this._onClick(ev));
+    this.shadowRoot.addEventListener("input", (ev) => this._onInput(ev));
+    this.shadowRoot.addEventListener("change", (ev) => this._onChange(ev));
+    this.shadowRoot.addEventListener("keydown", (ev) => this._onKey(ev));
+    this.shadowRoot.addEventListener("submit", (ev) => this._onSubmit(ev));
+    this._renderMain();
+  }
+
+  _setView(view, serieId = null) {
+    this._view = view;
+    this._serieId = serieId;
+    this.shadowRoot.querySelectorAll(".tab").forEach((t) =>
+      t.classList.toggle("on", t.dataset.v === (view === "serie" ? "collection" : view)));
+    this._renderMain();
+    this.scrollTo?.(0, 0);
+    window.scrollTo(0, 0);
+  }
+
+  _renderMain() {
+    const main = this.shadowRoot.getElementById("main");
+    if (!main) return;
+    if (this._fatal) { main.innerHTML = `<div class="err">Impossible de charger la bibliothèque : ${esc(this._fatal)}</div>`; return; }
+    if (!this._data) { main.innerHTML = `<div class="empty"><span class="spin"></span> Chargement…</div>`; return; }
+    const v = this._view;
+    if (v === "collection") main.innerHTML = this._vCollection();
+    else if (v === "serie") main.innerHTML = this._vSerie();
+    else if (v === "ajout") main.innerHTML = this._vAjout();
+    else if (v === "envies") main.innerHTML = this._vEnvies();
+    else if (v === "emplacements") main.innerHTML = this._vEmplacements();
+    if (v === "collection") this._renderSeriesGrid();
+    if (!this.shadowRoot.querySelector(".ov")) this._renderDialog();
+  }
+
+  // ------------------------------------------------------------ collection
+
+  _vCollection() {
+    const st = this._data.stats || {};
+    const chips = [["", "Tout"], ...Object.entries(TYPES)]
+      .map(([k, l]) => `<button class="chip ${this._filter.type === k ? "on" : ""}" data-a="ftype" data-v="${k}">${l}</button>`).join("");
+    return `
+      <div class="stats">
+        <div><b>${st.livres ?? 0}</b>livres</div><div><b>${st.series ?? 0}</b>séries</div>
+        <div><b>${st.manquants ?? 0}</b>tomes manquants</div><div><b>${st.envies ?? 0}</b>envies</div>
+      </div>
+      <div class="toolbar">
+        <input class="grow" id="q" type="search" placeholder="Rechercher dans ma collection (titre, auteur, ISBN…)" value="${esc(this._filter.q)}">
+        ${this.admin ? `<button class="b p" data-a="tab" data-v="ajout">+ Ajouter</button>` : ""}
+      </div>
+      <div class="toolbar chips">${chips}</div>
+      <div id="sgrid"></div>`;
+  }
+
+  _renderSeriesGrid() {
+    const box = this.shadowRoot.getElementById("sgrid");
+    if (!box) return;
+    const ix = this._idx();
+    let list;
+    if (this._filter.q && this._localHits) {
+      list = this._localHits.map((h) => ix.series.get(h.serie_id)).filter(Boolean);
+    } else {
+      list = [...ix.series.values()].sort((a, b) => norm(a.nom).localeCompare(norm(b.nom)));
+    }
+    if (this._filter.type) list = list.filter((s) => s.type === this._filter.type);
+    if (!list.length) {
+      box.innerHTML = `<div class="empty">${ix.series.size ? "Aucune série ne correspond." : "La bibliothèque est vide. Commence par « Ajouter »."}</div>`;
+      return;
+    }
+    box.innerHTML = `<div class="grid">${list.map((s) => {
+      const i = this._serieInfo(ix, s);
+      return `<div class="card" data-a="serie" data-id="${s.id}">
+        <div class="cov">${i.cover ? `<img loading="lazy" src="${esc(i.cover)}" alt="">` : `<span class="ph">${esc((s.nom || "?").slice(0, 2))}</span>`}</div>
+        <div class="inf"><div class="t">${esc(s.nom)}</div>
+          <div class="muted"><span class="badge">${TYPES[s.type] || s.type}</span>${i.owned} tome${i.owned > 1 ? "s" : ""}</div>
+          <div class="muted">${i.miss ? `<span class="badge m">${i.miss} manquant${i.miss > 1 ? "s" : ""}</span>` : ""}${i.wish ? `<span class="badge">${i.wish} envie${i.wish > 1 ? "s" : ""}</span>` : ""}</div>
+        </div></div>`;
+    }).join("")}</div>`;
+  }
+
+  // ------------------------------------------------------------ série
+
+  _vSerie() {
+    const ix = this._idx();
+    const s = ix.series.get(this._serieId);
+    if (!s) return `<div class="empty">Série introuvable. <button class="b" data-a="tab" data-v="collection">Retour</button></div>`;
+    const eds = (ix.edBySerie.get(s.id) || []).slice().sort((a, b) => (a.ajoute_le || "").localeCompare(b.ajoute_le || ""));
+    const admin = this.admin;
+    const head = `<div class="panel">
+      <div class="row"><button class="b s" data-a="tab" data-v="collection">← Collection</button><span class="sp"></span>
+        ${admin ? `<button class="b s" data-a="editSerie">Modifier</button><button class="b s" data-a="addEdition">+ Édition</button><button class="b s d" data-a="delSerie">Supprimer</button>` : ""}</div>
+      <h2 style="margin-top:10px">${esc(s.nom)}</h2>
+      <div class="muted"><span class="badge">${TYPES[s.type] || s.type}</span>${esc(s.auteurs || "")}</div>
+      ${s.notes ? `<div class="muted" style="margin-top:6px;white-space:pre-wrap">${esc(s.notes)}</div>` : ""}
+    </div>`;
+    if (!eds.length) return head + `<div class="empty">Aucune édition. ${admin ? `<button class="b" data-a="addEdition">+ Édition</button>` : ""}</div>`;
+    return head + eds.map((e) => this._vEdition(ix, s, e)).join("");
+  }
+
+  _coveredBy(ix, editionId) {
+    // n -> libellé de l'intégrale qui le contient
+    const map = new Map();
+    ix.d.volumes.forEach((v) => {
+      const c = v.contient;
+      if (v.statut === "possede" && c && c.edition_id === editionId) {
+        for (let n = c.de; n <= c.a; n++) if (!map.has(n)) map.set(n, v);
+      }
+    });
+    return map;
+  }
+
+  _vEdition(ix, s, e) {
+    const vols = (ix.volByEd.get(e.id) || []).slice().sort((a, b) => cmpNum(a.numero, b.numero));
+    const byNum = new Map();
+    const others = [];
+    vols.forEach((v) => {
+      if (isInt(v.numero)) {
+        const n = parseInt(v.numero, 10);
+        if (!byNum.has(n)) byNum.set(n, []);
+        byNum.get(n).push(v);
+      } else others.push(v);
+    });
+    const covered = this._coveredBy(ix, e.id);
+    const nums = [...byNum.keys()];
+    const top = Math.max(e.tomes_parus || 0, nums.length ? Math.max(...nums) : 0);
+    const owned = vols.filter((v) => v.statut === "possede").length;
+    const miss = (ix.d.manquants[e.id] || []).length;
+    const tiles = [];
+    const tile = (v) => {
+      const cls = v.statut === "possede" ? "own" : "wish";
+      const inner = v.couverture && v.statut === "possede" ? `<img loading="lazy" src="${esc(v.couverture)}" alt="">` : esc(v.numero || "?");
+      return `<div class="tile ${cls}" data-a="tome" data-id="${v.id}" title="${esc(this._volLabel(ix, v))}${v.statut === "envie" ? " (envie)" : ""}">${inner}${v.couverture && v.statut === "possede" ? `<span class="n">${esc(v.numero || "")}</span>` : ""}</div>`;
+    };
+    for (let n = 1; n <= top; n++) {
+      if (byNum.has(n)) byNum.get(n).forEach((v) => tiles.push(tile(v)));
+      else if (covered.has(n)) {
+        const iv = covered.get(n);
+        tiles.push(`<div class="tile cov2" data-a="tome" data-id="${iv.id}" title="Inclus dans ${esc(this._volLabel(ix, iv))}">${n}<br>intégrale</div>`);
+      } else tiles.push(`<div class="tile miss" data-a="missing" data-ed="${e.id}" data-n="${n}" title="Tome ${n} manquant">${n}</div>`);
+    }
+    others.forEach((v) => tiles.push(tile(v)));
+    const admin = this.admin;
+    return `<div class="panel">
+      <div class="row"><h3>${esc(e.nom)}</h3>
+        ${e.editeur ? `<span class="muted">${esc(e.editeur)}</span>` : ""}
+        <span class="badge ${miss ? "m" : "ok"}">${owned} possédé${owned > 1 ? "s" : ""}${e.tomes_parus ? ` / ${e.tomes_parus} parus` : ""}</span>
+        ${e.terminee ? `<span class="badge ok">terminée</span>` : ""}
+        ${miss ? `<span class="badge m">${miss} manquant${miss > 1 ? "s" : ""}</span>` : ""}
+        <span class="sp"></span>
+        ${admin ? `<button class="b s" data-a="addTome" data-ed="${e.id}">+ Tome</button><button class="b s" data-a="editEdition" data-id="${e.id}">Modifier</button><button class="b s d" data-a="delEdition" data-id="${e.id}">Supprimer</button>` : ""}
+      </div>
+      ${tiles.length ? `<div class="tiles">${tiles.join("")}</div>` : `<div class="muted" style="margin-top:8px">Aucun tome.</div>`}
+      ${!e.tomes_parus ? `<div class="muted" style="margin-top:8px">Indique le nombre de tomes parus (Modifier) pour voir tous les manquants.</div>` : ""}
+    </div>`;
+  }
+
+  // ------------------------------------------------------------ ajout
+
+  _vAjout() {
+    if (!this.admin) return `<div class="empty">Réservé aux administrateurs.</div>`;
+    const a = this._add;
+    const scan = this._canScan();
+    const tabs = `<div class="toolbar chips">
+      <button class="chip ${a.mode === "isbn" ? "on" : ""}" data-a="amode" data-v="isbn">Par ISBN</button>
+      <button class="chip ${a.mode === "recherche" ? "on" : ""}" data-a="amode" data-v="recherche">Par titre / auteur</button>
+      <span class="sp"></span><button class="b" data-a="manual">Saisie manuelle</button></div>`;
+    const form = a.mode === "isbn"
+      ? `<form class="toolbar" data-f="isbn"><input class="grow" name="isbn" inputmode="numeric" autocomplete="off" placeholder="ISBN (10 ou 13 chiffres, au dos du livre)" value="${esc(a.isbn)}">
+          <button class="b p" type="submit">Chercher</button>${scan ? `<button class="b" type="button" data-a="scan">📷 Scanner</button>` : ""}</form>
+          ${scan ? "" : `<div class="muted">Le scan du code-barres est disponible dans l'application Home Assistant du téléphone.</div>`}`
+      : `<form class="toolbar" data-f="search"><input class="grow" name="query" autocomplete="off" placeholder="Mots du titre, de la série ou de l'auteur (fautes tolérées)" value="${esc(a.query)}">
+          <button class="b p" type="submit">Chercher</button></form>
+          <div class="muted">Recherche sur la BnF puis Open Library. Pas besoin du titre exact : quelques mots suffisent.</div>`;
+    return `<div class="panel">${tabs}${form}</div>${this._vResults()}`;
+  }
+
+  _vResults() {
+    const a = this._add;
+    if (a.loading) return `<div class="empty"><span class="spin"></span> Recherche en cours…</div>`;
+    if (a.error) return `<div class="err">${esc(a.error)}</div>`;
+    const r = a.result;
+    if (!r) return "";
+    const warn = [];
+    if (r.deja_present) warn.push(`<div class="warn">Déjà dans ta bibliothèque : <b>${esc(r.deja_present)}</b></div>`);
+    if (r.erreurs && r.erreurs.length) warn.push(`<div class="muted">Sources indisponibles : ${esc(r.erreurs.join(" · "))}</div>`);
+    if (!r.resultats.length) {
+      return `<div class="panel">${warn.join("")}<div class="empty">Rien trouvé${r.isbn ? ` pour l'ISBN ${esc(r.isbn)}` : ""}.
+        <div style="margin-top:10px"><button class="b p" data-a="manual">Saisir à la main</button></div></div></div>`;
+    }
+    return `<div class="panel">${warn.join("")}<div class="list">${r.resultats.map((c, i) => `
+      <div class="it"><div class="thumb">${c.couverture ? `<img loading="lazy" src="${esc(c.couverture)}" alt="" onerror="this.remove()">` : ""}</div>
+        <div class="txt"><b>${esc(c.serie || c.titre)}${c.numero ? ` T.${esc(c.numero)}` : ""}</b>${c.titre && norm(c.titre) !== norm(c.serie) ? ` – ${esc(c.titre)}` : ""}
+          <div class="muted">${esc([c.auteurs, c.editeur, c.annee].filter(Boolean).join(" · "))}</div>
+          <div class="muted">${c.isbn ? `ISBN ${esc(c.isbn)} · ` : ""}<span class="badge">${c.source === "bnf" ? "BnF" : "Open Library"}</span>${c.collection ? `<span class="badge">${esc(c.collection)}</span>` : ""}</div></div>
+        <button class="b p s" data-a="pick" data-i="${i}">Choisir</button></div>`).join("")}</div>
+      <div class="acts"><button class="b" data-a="manual">Pas dans la liste : saisie manuelle</button></div></div>`;
+  }
+
+  async _searchIsbn(raw) {
+    this._add.isbn = raw;
+    if (!isbnOk(raw)) { this._add.error = "ISBN invalide : il faut 10 ou 13 chiffres (978… / 979…)."; this._add.result = null; this._renderMain(); return; }
+    this._add.loading = true; this._add.error = ""; this._renderMain();
+    try { this._add.result = await this._ws({ type: "bibliotheque/lookup_isbn", isbn: raw }); }
+    catch (e) { this._add.error = "Erreur : " + (e.message || e); }
+    this._add.loading = false;
+    this._renderMain();
+    const r = this._add.result;
+    if (r && r.resultats.length === 1 && !r.deja_present) this._openBook({ ...r.resultats[0] });
+  }
+
+  async _searchText(q) {
+    this._add.query = q;
+    if (!q.trim()) return;
+    this._add.loading = true; this._add.error = ""; this._renderMain();
+    try { this._add.result = await this._ws({ type: "bibliotheque/search_online", query: q }); }
+    catch (e) { this._add.error = "Erreur : " + (e.message || e); }
+    this._add.loading = false;
+    this._renderMain();
+  }
+
+  // ------------------------------------------------------------ scan (app compagnon)
+
+  _canScan() {
+    const ext = this._hass?.auth?.external;
+    return !!(ext && ext.config && ext.config.hasBarCodeScanner);
+  }
+
+  _scan() {
+    // L'app compagnon renvoie le résultat via window.externalBus : on l'intercepte
+    // le temps du scan, puis on laisse Home Assistant traiter le message normalement.
+    const ext = this._hass.auth.external;
+    const orig = window.externalBus;
+    if (typeof orig !== "function") { this._toast("Scanner indisponible"); return; }
+    const restore = () => { if (window.externalBus === wrapper) window.externalBus = orig; };
+    const wrapper = (raw) => {
+      let msg = raw;
+      if (typeof raw === "string") { try { msg = JSON.parse(raw); } catch (e) { msg = {}; } }
+      if (msg && msg.type === "command" && msg.command === "bar_code/scan_result") {
+        restore();
+        ext.fireMessage({ type: "bar_code/close" });
+        const code = msg.payload?.rawValue || "";
+        setTimeout(() => { this._add.mode = "isbn"; this._searchIsbn(code); }, 0);
+      } else if (msg && msg.type === "command" && msg.command === "bar_code/aborted") {
+        restore();
+        if (msg.payload?.reason === "alternative_options") setTimeout(() => this.shadowRoot.querySelector('input[name="isbn"]')?.focus(), 300);
+      }
+      return orig(raw);
+    };
+    window.externalBus = wrapper;
+    ext.fireMessage({
+      type: "bar_code/scan",
+      payload: {
+        title: "Scanner un livre",
+        description: "Vise le code-barres ISBN au dos du livre.",
+        alternative_option_label: "Saisir l'ISBN",
+      },
+    });
+  }
+
+  // ------------------------------------------------------------ envies
+
+  _vEnvies() {
+    const ix = this._idx();
+    const wishes = ix.d.volumes.filter((v) => v.statut === "envie")
+      .map((v) => ({ v, label: this._volLabel(ix, v) }))
+      .sort((a, b) => norm(a.label).localeCompare(norm(b.label)) || cmpNum(a.v.numero, b.v.numero));
+    if (!wishes.length) return `<div class="empty">Aucune envie pour le moment.<br><span class="muted">Dans une série, touche un tome manquant pour l'ajouter aux envies.</span></div>`;
+    return `<div class="panel list">${wishes.map(({ v, label }) => `
+      <div class="it"><div class="thumb">${v.couverture ? `<img loading="lazy" src="${esc(v.couverture)}" alt="" onerror="this.remove()">` : ""}</div>
+        <div class="txt"><b>${esc(label)}</b><div class="muted">${esc([v.auteurs, v.isbn ? "ISBN " + v.isbn : ""].filter(Boolean).join(" · "))}</div></div>
+        ${this.admin ? `<button class="b p s" data-a="acquis" data-id="${v.id}">Acheté ✓</button><button class="b s d" data-a="delTome" data-id="${v.id}">✕</button>` : ""}
+      </div>`).join("")}</div>`;
+  }
+
+  // ------------------------------------------------------------ emplacements
+
+  _vEmplacements() {
+    const ix = this._idx();
+    const count = new Map();
+    ix.d.volumes.forEach((v) => { if (v.emplacement_id) count.set(v.emplacement_id, (count.get(v.emplacement_id) || 0) + 1); });
+    const locs = ix.d.locations.slice().sort((a, b) => norm(this._locLabel(a)).localeCompare(norm(this._locLabel(b))));
+    return `<div class="panel">
+      <form class="toolbar" data-f="loc"><input class="grow" name="piece" placeholder="Pièce (ex. Salon)"><input class="grow" name="etagere" placeholder="Meuble / étagère (ex. Kallax haut)">
+        <button class="b p" type="submit">Ajouter</button></form>
+      ${locs.length ? `<div class="list">${locs.map((l) => `<div class="it"><div class="txt"><b>${esc(this._locLabel(l))}</b><div class="muted">${count.get(l.id) || 0} livre(s)</div></div>
+        <button class="b s" data-a="editLoc" data-id="${l.id}">Modifier</button><button class="b s d" data-a="delLoc" data-id="${l.id}">✕</button></div>`).join("")}</div>`
+        : `<div class="muted">Aucun emplacement. Ajoute tes pièces et étagères pour savoir où ranger chaque livre.</div>`}
+    </div>`;
+  }
+
+  // ------------------------------------------------------------ dialogues
+
+  _renderDialog() {
+    this.shadowRoot.querySelector(".ov")?.remove();
+    const d = this._dialog;
+    if (!d) return;
+    const html = d.kind === "book" ? this._dlgBook(d)
+      : d.kind === "serie" ? this._dlgSerie(d)
+      : d.kind === "edition" ? this._dlgEdition(d)
+      : d.kind === "tome" ? this._dlgTome(d)
+      : d.kind === "missing" ? this._dlgMissing(d)
+      : d.kind === "loc" ? this._dlgLoc(d) : "";
+    const ov = document.createElement("div");
+    ov.className = "ov";
+    ov.innerHTML = `<div class="dlg">${html}</div>`;
+    ov.addEventListener("click", (ev) => { if (ev.target === ov) this._closeDialog(); });
+    this.shadowRoot.appendChild(ov);
+    if (d.kind === "book") this._syncBookForm();
+  }
+
+  _closeDialog() { this._dialog = null; this._renderDialog(); }
+
+  _locOptions(selected) {
+    const ix = this._idx();
+    return `<option value="">— Non rangé —</option>` + ix.d.locations
+      .slice().sort((a, b) => norm(this._locLabel(a)).localeCompare(norm(this._locLabel(b))))
+      .map((l) => `<option value="${l.id}" ${l.id === selected ? "selected" : ""}>${esc(this._locLabel(l))}</option>`).join("");
+  }
+
+  _typeOptions(selected) {
+    return Object.entries(TYPES).map(([k, l]) => `<option value="${k}" ${k === selected ? "selected" : ""}>${l}</option>`).join("");
+  }
+
+  _openBook(c, preset = {}) {
+    const ix = this._idx();
+    let serieId = preset.serie_id || "";
+    if (!serieId && c.serie) {
+      const found = [...ix.series.values()].find((s) => norm(s.nom) === norm(c.serie));
+      if (found) serieId = found.id;
+    }
+    this._dialog = { kind: "book", c, serieId, editionId: preset.edition_id || "" };
+    this._renderDialog();
+  }
+
+  _dlgBook(d) {
+    const c = d.c || {};
+    const ix = this._idx();
+    const series = [...ix.series.values()].sort((a, b) => norm(a.nom).localeCompare(norm(b.nom)));
+    const guessType = c.type || (/manga|shonen|shojo|seinen|kana|glenat manga|ki-oon|pika|kurokawa/i.test(`${c.collection} ${c.editeur}`) ? "manga" : (c.source ? "bd" : "bd"));
+    return `<h3>${d.c && (d.c.isbn || d.c.serie) ? "Ajouter ce livre" : "Saisie manuelle"}</h3>
+    <form data-f="book" class="fg">
+      <label class="full">Série
+        <select name="serie_id" data-r="serie"><option value="">— Nouvelle série —</option>${series.map((s) => `<option value="${s.id}" ${s.id === d.serieId ? "selected" : ""}>${esc(s.nom)}</option>`).join("")}</select></label>
+      <label data-new="serie">Nom de la nouvelle série<input name="serie_nom" value="${esc(c.serie || c.titre || "")}"></label>
+      <label data-new="serie">Type<select name="type">${this._typeOptions(guessType)}</select></label>
+      <label>Édition<select name="edition_id" data-r="edition"></select></label>
+      <label data-new="edition">Nom de l'édition<input name="edition_nom" value="${esc(c.edition_nom || "Originale")}" placeholder="Originale, Intégrale, Perfect…"></label>
+      <label data-new="edition">Éditeur<input name="editeur" value="${esc(c.editeur || "")}"></label>
+      <label data-new="edition">Tomes parus<input name="tomes_parus" type="number" min="0" inputmode="numeric" value="${esc(c.tomes_parus || "")}"></label>
+      <label>Numéro du tome<input name="numero" value="${esc(c.numero ?? "")}" placeholder="1, 12.5, HS 1… (vide si one-shot)"></label>
+      <label>Titre du tome<input name="titre" value="${esc(c.titre && norm(c.titre) !== norm(c.serie) ? c.titre : "")}"></label>
+      <label>Auteurs<input name="auteurs" value="${esc(c.auteurs || "")}"></label>
+      <label>ISBN<input name="isbn" inputmode="numeric" value="${esc(c.isbn || "")}"></label>
+      <label>Année<input name="annee" value="${esc(c.annee || "")}"></label>
+      <label>Emplacement<select name="emplacement_id">${this._locOptions(c.emplacement_id || this._lastLoc || "")}</select></label>
+      <label class="full">Couverture (adresse de l'image)<input name="couverture" value="${esc(c.couverture || "")}"></label>
+      <label class="chk full"><input type="radio" name="statut" value="possede" ${c.statut !== "envie" ? "checked" : ""}> Je l'ai
+        <input type="radio" name="statut" value="envie" ${c.statut === "envie" ? "checked" : ""} style="margin-left:16px"> Envie (à acheter)</label>
+      <fieldset><legend>Intégrale / recueil</legend>
+        <label class="chk"><input type="checkbox" name="integrale" data-r="integ" ${c.contient ? "checked" : ""}> Ce livre contient plusieurs tomes d'une autre édition</label>
+        <div class="fg" data-integ style="margin-top:8px">
+          <label class="full">Édition contenue<select name="contient_edition"></select></label>
+          <label>Du tome<input name="contient_de" type="number" min="1" value="${esc(c.contient?.de || "")}"></label>
+          <label>Au tome<input name="contient_a" type="number" min="1" value="${esc(c.contient?.a || "")}"></label>
+        </div></fieldset>
+      <div class="acts full" style="grid-column:1/-1"><button class="b" type="button" data-a="close">Annuler</button><button class="b p" type="submit">Enregistrer</button></div>
+    </form>`;
+  }
+
+  _syncBookForm() {
+    const f = this.shadowRoot.querySelector('form[data-f="book"]');
+    if (!f) return;
+    const ix = this._idx();
+    const serieId = f.serie_id.value;
+    f.querySelectorAll('[data-new="serie"]').forEach((el) => (el.style.display = serieId ? "none" : ""));
+    const eds = serieId ? (ix.edBySerie.get(serieId) || []) : [];
+    const edSel = f.edition_id;
+    const want = edSel.value || this._dialog?.editionId || "";
+    let pick = want && eds.some((e) => e.id === want) ? want : "";
+    if (!pick && eds.length) {
+      const c = this._dialog?.c || {};
+      const byPub = c.editeur && eds.find((e) => norm(e.editeur) && norm(c.editeur).includes(norm(e.editeur)));
+      pick = (byPub || eds.find((e) => norm(e.nom) === "originale") || eds[0]).id;
+    }
+    edSel.innerHTML = `<option value="">— Nouvelle édition —</option>` +
+      eds.map((e) => `<option value="${e.id}" ${e.id === pick ? "selected" : ""}>${esc(e.nom)}${e.editeur ? ` (${esc(e.editeur)})` : ""}</option>`).join("");
+    f.querySelectorAll('[data-new="edition"]').forEach((el) => (el.style.display = edSel.value ? "none" : ""));
+    // intégrale
+    const integ = f.integrale.checked;
+    f.querySelector("[data-integ]").style.display = integ ? "" : "none";
+    const cs = f.contient_edition;
+    const prev = cs.value || this._dialog?.c?.contient?.edition_id || "";
+    cs.innerHTML = eds.length
+      ? eds.map((e) => `<option value="${e.id}" ${e.id === prev ? "selected" : ""}>${esc(e.nom)}${e.editeur ? ` (${esc(e.editeur)})` : ""}</option>`).join("")
+      : `<option value="">(enregistre d'abord l'édition normale de la série)</option>`;
+  }
+
+  _dlgSerie(d) {
+    const s = d.item || {};
+    return `<h3>${s.id ? "Modifier la série" : "Nouvelle série"}</h3>
+      <form data-f="serie" class="fg">
+        <label class="full">Nom<input name="nom" required value="${esc(s.nom || "")}"></label>
+        <label>Type<select name="type">${this._typeOptions(s.type || "bd")}</select></label>
+        <label>Auteurs<input name="auteurs" value="${esc(s.auteurs || "")}"></label>
+        <label class="full">Notes<textarea name="notes" rows="3">${esc(s.notes || "")}</textarea></label>
+        <div class="acts" style="grid-column:1/-1"><button class="b" type="button" data-a="close">Annuler</button><button class="b p" type="submit">Enregistrer</button></div>
+      </form>`;
+  }
+
+  _dlgEdition(d) {
+    const e = d.item || {};
+    return `<h3>${e.id ? "Modifier l'édition" : "Nouvelle édition"}</h3>
+      <form data-f="edition" class="fg">
+        <label>Nom<input name="nom" required value="${esc(e.nom || "")}" placeholder="Originale, Réédition, Intégrale, Perfect…"></label>
+        <label>Éditeur<input name="editeur" value="${esc(e.editeur || "")}"></label>
+        <label>Tomes parus<input name="tomes_parus" type="number" min="0" value="${esc(e.tomes_parus ?? "")}"></label>
+        <label class="chk"><input type="checkbox" name="terminee" ${e.terminee ? "checked" : ""}> Série terminée</label>
+        <div class="acts" style="grid-column:1/-1"><button class="b" type="button" data-a="close">Annuler</button><button class="b p" type="submit">Enregistrer</button></div>
+      </form>`;
+  }
+
+  _dlgTome(d) {
+    const ix = this._idx();
+    const v = d.item;
+    const e = ix.editions.get(v.edition_id) || {};
+    const eds = ix.edBySerie.get(e.serie_id) || [];
+    const admin = this.admin;
+    const ro = admin ? "" : "disabled";
+    return `<h3>${esc(this._volLabel(ix, v))}</h3>
+      <div class="row" style="align-items:flex-start;gap:14px;margin-bottom:12px">
+        ${v.couverture ? `<div class="thumb" style="width:90px;height:135px"><img src="${esc(v.couverture)}" alt="" onerror="this.remove()"></div>` : ""}
+        <div class="muted">${esc([v.auteurs, v.annee, v.isbn ? "ISBN " + v.isbn : "", this._locLabel(ix.locations.get(v.emplacement_id))].filter(Boolean).join(" · "))}
+          <div style="margin-top:6px"><span class="badge ${v.statut === "possede" ? "ok" : "m"}">${STATUTS[v.statut]}</span></div></div>
+      </div>
+      <form data-f="tome" class="fg">
+        <label>Édition<select name="edition_id" ${ro}>${eds.map((x) => `<option value="${x.id}" ${x.id === v.edition_id ? "selected" : ""}>${esc(x.nom)}</option>`).join("")}</select></label>
+        <label>Numéro<input name="numero" value="${esc(v.numero || "")}" ${ro}></label>
+        <label class="full">Titre<input name="titre" value="${esc(v.titre || "")}" ${ro}></label>
+        <label>Auteurs<input name="auteurs" value="${esc(v.auteurs || "")}" ${ro}></label>
+        <label>ISBN<input name="isbn" value="${esc(v.isbn || "")}" ${ro}></label>
+        <label>Année<input name="annee" value="${esc(v.annee || "")}" ${ro}></label>
+        <label>Emplacement<select name="emplacement_id" ${ro}>${this._locOptions(v.emplacement_id)}</select></label>
+        <label>Statut<select name="statut" ${ro}>${Object.entries(STATUTS).map(([k, l]) => `<option value="${k}" ${k === v.statut ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+        <label class="full">Couverture<input name="couverture" value="${esc(v.couverture || "")}" ${ro}></label>
+        ${v.contient ? `<div class="muted full" style="grid-column:1/-1">Intégrale : contient les tomes ${v.contient.de} à ${v.contient.a} de « ${esc((ix.editions.get(v.contient.edition_id) || {}).nom || "?")} ».</div>` : ""}
+        <label class="full">Notes<textarea name="notes" rows="2" ${ro}>${esc(v.notes || "")}</textarea></label>
+        <div class="acts" style="grid-column:1/-1">
+          ${admin ? `<button class="b d" type="button" data-a="delTome" data-id="${v.id}">Supprimer</button><span class="sp"></span>` : ""}
+          <button class="b" type="button" data-a="close">Fermer</button>${admin ? `<button class="b p" type="submit">Enregistrer</button>` : ""}</div>
+      </form>`;
+  }
+
+  _dlgMissing(d) {
+    const ix = this._idx();
+    const e = ix.editions.get(d.ed) || {};
+    const s = ix.series.get(e.serie_id) || {};
+    return `<h3>${esc(s.nom)} – tome ${d.n}</h3>
+      <div class="muted">Ce tome n'est pas dans ta bibliothèque (${esc(e.nom || "")}).</div>
+      ${this.admin ? `<div class="acts" style="justify-content:flex-start">
+        <button class="b p" data-a="quick" data-st="possede">Je l'ai</button>
+        <button class="b" data-a="quick" data-st="envie">Ajouter aux envies</button>
+        <button class="b" data-a="findMissing">Chercher en ligne</button></div>` : ""}
+      <div class="acts"><button class="b" data-a="close">Fermer</button></div>`;
+  }
+
+  _dlgLoc(d) {
+    const l = d.item || {};
+    return `<h3>Modifier l'emplacement</h3>
+      <form data-f="locedit" class="fg">
+        <label>Pièce<input name="piece" value="${esc(l.piece || "")}"></label>
+        <label>Meuble / étagère<input name="etagere" value="${esc(l.etagere || "")}"></label>
+        <div class="acts" style="grid-column:1/-1"><button class="b" type="button" data-a="close">Annuler</button><button class="b p" type="submit">Enregistrer</button></div>
+      </form>`;
+  }
+
+  // ------------------------------------------------------------ événements
+
+  _onKey(ev) {
+    if (ev.key === "Escape" && this._dialog) this._closeDialog();
+  }
+
+  _onInput(ev) {
+    const t = ev.target;
+    if (t.id === "q") {
+      this._filter.q = t.value;
+      clearTimeout(this._qTimer);
+      this._qTimer = setTimeout(async () => {
+        if (!this._filter.q.trim()) { this._localHits = null; this._renderSeriesGrid(); return; }
+        try { this._localHits = await this._ws({ type: "bibliotheque/search_local", query: this._filter.q }); }
+        catch (e) { this._localHits = []; }
+        this._renderSeriesGrid();
+      }, 250);
+    }
+  }
+
+  _onChange(ev) {
+    const r = ev.target.dataset?.r;
+    if (r === "serie") {
+      const f = ev.target.form;
+      f.edition_id.value = "";
+      if (this._dialog) this._dialog.editionId = "";
+      this._syncBookForm();
+    } else if (r === "edition" || r === "integ") this._syncBookForm();
+  }
+
+  async _onClick(ev) {
+    const el = ev.target.closest("[data-a]");
+    if (!el || !this.shadowRoot.contains(el)) return;
+    const a = el.dataset.a;
+    const id = el.dataset.id;
+    const ix = this._idx();
+    try {
+      switch (a) {
+        case "menu": this.dispatchEvent(new Event("hass-toggle-menu", { bubbles: true, composed: true })); break;
+        case "tab": this._setView(el.dataset.v); break;
+        case "ftype": this._filter.type = el.dataset.v; this._renderMain(); break;
+        case "serie": this._setView("serie", id); break;
+        case "amode": this._add.mode = el.dataset.v; this._add.result = null; this._add.error = ""; this._renderMain(); break;
+        case "scan": this._scan(); break;
+        case "manual": this._openBook({}); break;
+        case "pick": this._openBook({ ...this._add.result.resultats[parseInt(el.dataset.i, 10)] }); break;
+        case "close": this._closeDialog(); break;
+        case "editSerie": this._dialog = { kind: "serie", item: ix.series.get(this._serieId) }; this._renderDialog(); break;
+        case "addEdition": this._dialog = { kind: "edition", item: { serie_id: this._serieId } }; this._renderDialog(); break;
+        case "editEdition": this._dialog = { kind: "edition", item: ix.editions.get(id) }; this._renderDialog(); break;
+        case "addTome": this._openBook({ serie: (ix.series.get(this._serieId) || {}).nom }, { serie_id: this._serieId, edition_id: el.dataset.ed }); break;
+        case "tome": this._dialog = { kind: "tome", item: ix.d.volumes.find((v) => v.id === id) }; this._renderDialog(); break;
+        case "missing": this._dialog = { kind: "missing", ed: el.dataset.ed, n: el.dataset.n }; this._renderDialog(); break;
+        case "quick": {
+          const d = this._dialog;
+          await this._write({ type: "bibliotheque/save", kind: "tome", item: { edition_id: d.ed, numero: String(d.n), statut: el.dataset.st } },
+            el.dataset.st === "envie" ? "Ajouté aux envies" : "Tome ajouté");
+          this._closeDialog();
+          break;
+        }
+        case "findMissing": {
+          const d = this._dialog;
+          const e = ix.editions.get(d.ed) || {};
+          const s = ix.series.get(e.serie_id) || {};
+          this._dialog = null;
+          this._add = { mode: "recherche", isbn: "", query: `${s.nom} ${d.n} ${e.editeur || ""}`.trim(), loading: false, result: null, error: "" };
+          this._setView("ajout");
+          this._searchText(this._add.query);
+          break;
+        }
+        case "delSerie": {
+          const s = ix.series.get(this._serieId);
+          if (!confirm(`Supprimer la série « ${s.nom} » avec toutes ses éditions et tous ses tomes ?`)) break;
+          await this._write({ type: "bibliotheque/delete", kind: "serie", id: s.id }, "Série supprimée");
+          this._setView("collection");
+          break;
+        }
+        case "delEdition": {
+          const e = ix.editions.get(id);
+          if (!confirm(`Supprimer l'édition « ${e.nom} » et ses tomes ?`)) break;
+          await this._write({ type: "bibliotheque/delete", kind: "edition", id }, "Édition supprimée");
+          break;
+        }
+        case "delTome": {
+          const v = ix.d.volumes.find((x) => x.id === id);
+          if (!confirm(`Supprimer « ${this._volLabel(ix, v)} » ?`)) break;
+          await this._write({ type: "bibliotheque/delete", kind: "tome", id }, "Tome supprimé");
+          if (this._dialog?.kind === "tome") this._closeDialog();
+          break;
+        }
+        case "acquis": await this._write({ type: "bibliotheque/set_statut", id, statut: "possede" }, "Bien noté : tu l'as !"); break;
+        case "editLoc": this._dialog = { kind: "loc", item: ix.locations.get(id) }; this._renderDialog(); break;
+        case "delLoc": {
+          const l = ix.locations.get(id);
+          if (!confirm(`Supprimer l'emplacement « ${this._locLabel(l)} » ? Les livres resteront, sans emplacement.`)) break;
+          await this._write({ type: "bibliotheque/delete", kind: "emplacement", id }, "Emplacement supprimé");
+          break;
+        }
+      }
+    } catch (e) { /* message déjà affiché */ }
+  }
+
+  async _onSubmit(ev) {
+    ev.preventDefault();
+    const f = ev.target;
+    const kind = f.dataset.f;
+    const val = (n) => (f[n] ? String(f[n].value || "").trim() : "");
+    try {
+      if (kind === "isbn") { this._searchIsbn(val("isbn")); return; }
+      if (kind === "search") { this._searchText(val("query")); return; }
+      if (kind === "loc") {
+        await this._write({ type: "bibliotheque/save", kind: "emplacement", item: { piece: val("piece"), etagere: val("etagere") } }, "Emplacement ajouté");
+        f.reset();
+        return;
+      }
+      if (kind === "locedit") {
+        await this._write({ type: "bibliotheque/save", kind: "emplacement", item: { id: this._dialog.item.id, piece: val("piece"), etagere: val("etagere") } }, "Emplacement modifié");
+        this._closeDialog();
+        return;
+      }
+      if (kind === "serie") {
+        const item = { ...(this._dialog.item || {}), nom: val("nom"), type: val("type"), auteurs: val("auteurs"), notes: val("notes") };
+        await this._write({ type: "bibliotheque/save", kind: "serie", item }, "Série enregistrée");
+        this._closeDialog();
+        return;
+      }
+      if (kind === "edition") {
+        const item = { ...(this._dialog.item || {}), nom: val("nom"), editeur: val("editeur"), tomes_parus: val("tomes_parus") || null, terminee: f.terminee.checked };
+        await this._write({ type: "bibliotheque/save", kind: "edition", item }, "Édition enregistrée");
+        this._closeDialog();
+        return;
+      }
+      if (kind === "tome") {
+        const v = this._dialog.item;
+        const item = { ...v, edition_id: val("edition_id"), numero: val("numero"), titre: val("titre"), auteurs: val("auteurs"), isbn: val("isbn") || null,
+          annee: val("annee"), emplacement_id: val("emplacement_id") || null, statut: val("statut"), couverture: val("couverture"), notes: val("notes") };
+        await this._write({ type: "bibliotheque/save", kind: "tome", item }, "Tome enregistré");
+        this._closeDialog();
+        return;
+      }
+      if (kind === "book") {
+        const livre = {
+          numero: val("numero"), titre: val("titre"), auteurs: val("auteurs"), isbn: val("isbn") || null, annee: val("annee"),
+          couverture: val("couverture"), emplacement_id: val("emplacement_id") || null, statut: f.statut.value,
+        };
+        if (val("serie_id")) livre.serie_id = val("serie_id");
+        else { livre.serie_nom = val("serie_nom"); livre.type = val("type"); }
+        if (!livre.serie_id && !livre.serie_nom) { this._toast("Indique le nom de la série"); return; }
+        if (val("edition_id")) livre.edition_id = val("edition_id");
+        else { livre.edition_nom = val("edition_nom") || "Originale"; livre.editeur = val("editeur"); livre.tomes_parus = val("tomes_parus") || null; }
+        if (f.integrale.checked && val("contient_edition") && val("contient_de") && val("contient_a")) {
+          livre.contient = { edition_id: val("contient_edition"), de: val("contient_de"), a: val("contient_a") };
+        }
+        this._lastLoc = livre.emplacement_id || this._lastLoc;
+        let res;
+        try {
+          res = await this._ws({ type: "bibliotheque/add", livre });
+        } catch (e) {
+          if (e.code === "doublon" && confirm((e.message || "Déjà présent") + "\nL'ajouter quand même (deuxième exemplaire) ?")) {
+            res = await this._ws({ type: "bibliotheque/add", livre: { ...livre, forcer: true } });
+          } else { this._toast("Erreur : " + (e.message || e)); return; }
+        }
+        this._toast(livre.statut === "envie" ? "Ajouté aux envies" : "Livre ajouté");
+        this._dialog = null;
+        this._renderDialog();
+        this._add.result = null;
+        this._add.isbn = "";
+        if (this._view === "ajout") this._renderMain();
+        if (this._view === "serie" && res?.serie && res.serie.id !== this._serieId) this._setView("serie", res.serie.id);
+      }
+    } catch (e) { /* message déjà affiché */ }
+  }
+}
+
+if (!customElements.get("bibliotheque-panel")) customElements.define("bibliotheque-panel", BibliothequePanel);

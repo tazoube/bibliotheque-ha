@@ -1,0 +1,50 @@
+# Bibliothèque pour Home Assistant
+
+Intégration Home Assistant pour gérer une collection de livres papier, en particulier les BD et les mangas.
+
+- **Séries → éditions → tomes.** Une série peut avoir plusieurs éditions (originale, réédition, intégrale, perfect…). Les tomes manquants sont calculés pour chaque édition.
+- **Intégrales.** Un livre peut contenir les tomes 1 à 3 d'une autre édition : ces tomes comptent alors comme possédés.
+- **Ajout par ISBN.** Tu tapes l'ISBN, ou tu scannes le code-barres avec l'application Home Assistant du téléphone. Le livre est cherché d'abord à la **BnF**, puis sur **Open Library** si la BnF ne le trouve pas.
+- **Ajout manuel.** Tu cherches avec quelques mots du titre, de la série ou de l'auteur. Les fautes et les mots manquants ou en trop sont tolérés. Tu peux aussi tout saisir à la main.
+- **Emplacements.** Chaque livre peut être rangé dans une pièce et sur une étagère.
+- **Envies.** Une liste de tomes à acheter, qui est aussi une liste de tâches HA (`todo.bibliotheque_envies`). Quand tu coches un tome, il passe dans la collection.
+- Les données restent dans Home Assistant (`.storage/bibliotheque`). Il n'y a pas de compte à créer.
+
+## Installation (Marketplace / HACS)
+
+1. Marketplace → ⋮ → Dépôts personnalisés : ajoute `https://github.com/tazoube/bibliotheque-ha`, catégorie **Intégration**.
+2. Installe **Bibliothèque**, puis redémarre Home Assistant.
+3. Paramètres → Appareils et services → Ajouter une intégration → **Bibliothèque**.
+
+Un panneau **Bibliothèque** apparaît alors dans la barre latérale.
+
+## Ce qui est créé
+
+| Entité | Contenu |
+|---|---|
+| `sensor.bibliotheque_livres` | nombre de livres possédés (attribut : derniers ajouts) |
+| `sensor.bibliotheque_series` | nombre de séries |
+| `sensor.bibliotheque_tomes_manquants` | tomes manquants (attribut `detail` : série → tomes) |
+| `sensor.bibliotheque_envies` | nombre d'envies |
+| `todo.bibliotheque_envies` | liste des tomes à acheter |
+
+Il y a aussi un service, `bibliotheque.ajouter_isbn` (`isbn`, `statut`, `type`), qui ajoute un livre à partir de son ISBN.
+
+Et une carte de tableau de bord :
+
+```yaml
+type: custom:bibliotheque-card
+title: Bibliothèque
+derniers: 6   # couvertures des derniers ajouts (0 = masqué)
+envies: 5     # envies listées (0 = masqué)
+```
+
+## Scan du code-barres
+
+Le scan passe par le lecteur intégré à l'application **Home Assistant** (Android / iOS) : il fonctionne même si Home Assistant est en http. Sur un ordinateur, il faut taper l'ISBN.
+
+## Tests
+
+```
+python3 -m unittest discover tests
+```

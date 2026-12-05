@@ -1,0 +1,182 @@
+"""Tests des parties sans Home Assistant : texte, ISBN, modèle, lecture BnF.
+
+Lancer : python3 -m unittest discover tests
+"""
+
+from __future__ import annotations
+
+import importlib
+from pathlib import Path
+import sys
+import types
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1] / "custom_components" / "bibliotheque"
+
+# Paquet factice : évite d'exécuter __init__.py (qui importe Home Assistant).
+pkg = types.ModuleType("bib")
+pkg.__path__ = [str(ROOT)]
+sys.modules["bib"] = pkg
+if "aiohttp" not in sys.modules:
+    try:
+        import aiohttp  # noqa: F401
+    except ImportError:  # bouchon minimal pour importer lookup.py
+        stub = types.ModuleType("aiohttp")
+        stub.ClientSession = object
+        stub.ClientError = Exception
+        stub.ClientTimeout = lambda **kw: None
+        sys.modules["aiohttp"] = stub
+
+textutil = importlib.import_module("bib.textutil")
+model = importlib.import_module("bib.model")
+lookup = importlib.import_module("bib.lookup")
+
+
+class TextTests(unittest.TestCase):
+    def test_isbn(self):
+        self.assertEqual(textutil.normalize_isbn("978-2-7234-8852-5"), "9782723488525")
+        self.assertEqual(textutil.normalize_isbn("2-7234-8852-7"), "9782723488525")
+        self.assertIsNone(textutil.normalize_isbn("9782723488526"))
+        self.assertEqual(textutil.isbn13_to_10("9782723488525"), "2723488527")
+
+    def test_series_title(self):
+        self.assertEqual(textutil.parse_series_title("One Piece, Vol. 12")[:2], ("One Piece", "12"))
+        self.assertEqual(textutil.parse_series_title("Naruto - Tome 3 : Le pont")[:2], ("Naruto", "3"))
+        self.assertEqual(textutil.parse_series_title("Astérix T01"), ("Astérix", "1", ""))
+        self.assertEqual(textutil.parse_series_title("Le Petit Prince"), ("Le Petit Prince", None, ""))
+
+    def test_fuzzy(self):
+        hay = "Les aventures de Tintin Le secret de la Licorne Hergé Casterman"
+        self.assertEqual(textutil.match_score("tintin licorne", hay), 1.0)
+        self.assertGreater(textutil.match_score("tintn licrne", hay), 0.7)  # fautes
+        self.assertGreater(textutil.match_score("tintin licorne lune", hay), 0.6)  # mot en trop
+        self.assertLess(textutil.match_score("naruto", hay), 0.3)
+        self.assertEqual(textutil.normalize("Œuvre Été"), "oeuvre ete")
+
+
+class ModelTests(unittest.TestCase):
+    def setUp(self):
+        self.lib = model.Library()
+        res = self.lib.add_book(
+            {"serie_nom": "One Piece", "type": "manga", "editeur": "Glénat", "numero": "1",
+             "isbn": "9782723488525", "titre": "À l'aube d'une grande aventure"}
+        )
+        self.serie, self.edition = res["serie"], res["edition"]
+
+    def test_add_reuses_series_and_edition(self):
+        res = self.lib.add_book({"serie_nom": "one piece", "numero": "3"})
+        self.assertEqual(res["serie"]["id"], self.serie["id"])
+        self.assertEqual(res["edition"]["id"], self.edition["id"])
+        self.assertEqual(len(self.lib.data["series"]), 1)
+
+    def test_duplicate_isbn(self):
+        with self.assertRaises(model.BibliothequeError):
+            self.lib.add_book({"serie_nom": "One Piece", "numero": "1", "isbn": "9782723488525"})
+
+    def test_missing_with_and_without_count(self):
+        self.lib.add_book({"serie_nom": "One Piece", "numero": "4"})
+        self.assertEqual(self.lib.missing()[self.edition["id"]], [2, 3])
+        self.edition["tomes_parus"] = 6
+        self.assertEqual(self.lib.missing()[self.edition["id"]], [2, 3, 5, 6])
+
+    def test_integrale_covers_tomes(self):
+        self.edition["tomes_parus"] = 6
+        res = self.lib.add_book(
+            {"serie_nom": "One Piece", "edition_nom": "Intégrale", "numero": "1",
+             "contient": {"edition_id": self.edition["id"], "de": 2, "a": 4}}
+        )
+        self.assertNotEqual(res["edition"]["id"], self.edition["id"])
+        self.assertEqual(self.lib.missing()[self.edition["id"]], [5, 6])
+        # Supprimer l'édition originale nettoie la référence de l'intégrale.
+        self.lib.delete_edition(self.edition["id"])
+        self.assertIsNone(self.lib.volume(res["volume"]["id"])["contient"])
+
+    def test_wish_then_owned(self):
+        res = self.lib.add_book({"serie_nom": "One Piece", "numero": "2", "statut": "envie"})
+        self.assertEqual(self.lib.stats()["envies"], 1)
+        self.assertEqual(self.lib.missing()[self.edition["id"]], [])  # 1 seul possédé
+        self.lib.set_statut(res["volume"]["id"], "possede")
+        self.assertEqual(self.lib.stats()["livres"], 2)
+        self.assertEqual(self.lib.stats()["envies"], 0)
+
+    def test_search_local_typos(self):
+        self.lib.add_book({"serie_nom": "Les Aventures de Tintin", "type": "bd", "numero": "11",
+                           "titre": "Le Secret de la Licorne"})
+        found = self.lib.search("tintn licorn")
+        self.assertTrue(found)
+        tintin = self.lib.find_series_by_name("les aventures de tintin")
+        self.assertEqual(found[0]["serie_id"], tintin["id"])
+        self.assertEqual(self.lib.search("9782723488525")[0]["serie_id"], self.serie["id"])
+
+    def test_delete_location_clears_volumes(self):
+        loc = self.lib.save_location({"piece": "Salon", "etagere": "Kallax haut"})
+        vol = self.lib.data["volumes"][0]
+        self.lib.save_volume({**vol, "emplacement_id": loc["id"]}, allow_duplicate=True)
+        self.lib.delete_location(loc["id"])
+        self.assertIsNone(self.lib.data["volumes"][0]["emplacement_id"])
+
+
+BNF_XML = """<?xml version="1.0" encoding="UTF-8"?>
+<srw:searchRetrieveResponse xmlns:srw="http://www.loc.gov/zing/srw/" xmlns:mxc="info:lc/xmlns/marcxchange-v2">
+ <srw:numberOfRecords>2</srw:numberOfRecords>
+ <srw:records>
+  <srw:record>
+   <srw:recordSchema>marcxchange</srw:recordSchema>
+   <srw:recordPacking>xml</srw:recordPacking>
+   <srw:recordData>
+    <mxc:record format="Unimarc" type="Bibliographic" id="ark:/12148/cb37184427p">
+     <mxc:controlfield tag="003">http://catalogue.bnf.fr/ark:/12148/cb37184427p</mxc:controlfield>
+     <mxc:datafield tag="010" ind1=" " ind2=" "><mxc:subfield code="a">2-7234-8852-7</mxc:subfield></mxc:datafield>
+     <mxc:datafield tag="200" ind1="1" ind2=" ">
+      <mxc:subfield code="a">\u0088One \u0089piece</mxc:subfield>
+      <mxc:subfield code="h">1</mxc:subfield>
+      <mxc:subfield code="i">À l'aube d'une grande aventure</mxc:subfield>
+      <mxc:subfield code="f">Eiichiro Oda</mxc:subfield>
+     </mxc:datafield>
+     <mxc:datafield tag="214" ind1=" " ind2="0"><mxc:subfield code="a">Grenoble</mxc:subfield><mxc:subfield code="c">Glénat</mxc:subfield><mxc:subfield code="d">2000</mxc:subfield></mxc:datafield>
+     <mxc:datafield tag="225" ind1="1" ind2=" "><mxc:subfield code="a">Shonen</mxc:subfield></mxc:datafield>
+     <mxc:datafield tag="461" ind1=" " ind2="0"><mxc:subfield code="t">One piece</mxc:subfield><mxc:subfield code="v">1</mxc:subfield></mxc:datafield>
+     <mxc:datafield tag="700" ind1=" " ind2="|"><mxc:subfield code="a">Oda</mxc:subfield><mxc:subfield code="b">Eiichirō</mxc:subfield><mxc:subfield code="4">070</mxc:subfield></mxc:datafield>
+     <mxc:datafield tag="702" ind1=" " ind2="|"><mxc:subfield code="a">Rabaud</mxc:subfield><mxc:subfield code="b">Sylvain</mxc:subfield><mxc:subfield code="4">730</mxc:subfield></mxc:datafield>
+    </mxc:record>
+   </srw:recordData>
+   <srw:recordIdentifier>ark:/12148/cb37184427p</srw:recordIdentifier>
+   <srw:recordPosition>1</srw:recordPosition>
+  </srw:record>
+  <srw:record>
+   <srw:recordData>
+    <mxc:record format="Unimarc" type="Bibliographic">
+     <mxc:datafield tag="010" ind1=" " ind2=" "><mxc:subfield code="a">978-2-01-210133-3</mxc:subfield></mxc:datafield>
+     <mxc:datafield tag="200" ind1="1" ind2=" "><mxc:subfield code="a">Astérix le Gaulois</mxc:subfield></mxc:datafield>
+     <mxc:datafield tag="210" ind1=" " ind2=" "><mxc:subfield code="c">Hachette</mxc:subfield><mxc:subfield code="d">DL 2004</mxc:subfield></mxc:datafield>
+     <mxc:datafield tag="225" ind1="2" ind2=" "><mxc:subfield code="a">Une aventure d'Astérix</mxc:subfield><mxc:subfield code="v">1</mxc:subfield></mxc:datafield>
+     <mxc:datafield tag="700" ind1=" " ind2="|"><mxc:subfield code="a">Goscinny</mxc:subfield><mxc:subfield code="b">René</mxc:subfield></mxc:datafield>
+    </mxc:record>
+   </srw:recordData>
+  </srw:record>
+ </srw:records>
+</srw:searchRetrieveResponse>"""
+
+
+class BnfTests(unittest.TestCase):
+    def test_parse(self):
+        res = lookup.parse_bnf_response(BNF_XML)
+        self.assertEqual(len(res), 2)
+        op = res[0]
+        self.assertEqual(op["serie"], "One piece")
+        self.assertEqual(op["numero"], "1")
+        self.assertEqual(op["titre"], "À l'aube d'une grande aventure")
+        self.assertEqual(op["isbn"], "9782723488525")
+        self.assertEqual(op["editeur"], "Glénat")
+        self.assertEqual(op["annee"], "2000")
+        self.assertEqual(op["auteurs"], "Eiichirō Oda")  # traducteur exclu
+        self.assertIn("cb37184427p", op["couverture"])
+        ast = res[1]
+        self.assertEqual(ast["serie"], "Une aventure d'Astérix")
+        self.assertEqual(ast["numero"], "1")
+        self.assertEqual(ast["titre"], "Astérix le Gaulois")
+        self.assertEqual(ast["annee"], "2004")
+
+
+if __name__ == "__main__":
+    unittest.main()

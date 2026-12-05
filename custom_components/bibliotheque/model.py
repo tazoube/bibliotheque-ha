@@ -1,0 +1,437 @@
+"""Modèle de la bibliothèque : séries, éditions, tomes, emplacements.
+
+Pur Python (aucun import de Home Assistant) pour pouvoir être testé seul.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Any
+import uuid
+
+from .const import STATUT_ENVIE, STATUT_POSSEDE, STATUTS, TYPES
+from .textutil import (
+    clean,
+    match_score,
+    normalize,
+    normalize_isbn,
+    numero_int,
+    numero_sort_key,
+    tokens,
+)
+
+
+class BibliothequeError(Exception):
+    """Erreur métier, avec un code lisible par le panneau."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+def _new_id() -> str:
+    return uuid.uuid4().hex[:12]
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _text(value: Any, max_len: int = 500) -> str:
+    return clean(value)[:max_len] if value not in (None, "") else ""
+
+
+def _opt_int(value: Any) -> int | None:
+    if value in (None, ""):
+        return None
+    try:
+        number = int(value)
+    except (TypeError, ValueError) as err:
+        raise BibliothequeError("invalide", f"Nombre invalide : {value}") from err
+    if number < 0 or number > 10000:
+        raise BibliothequeError("invalide", f"Nombre hors limites : {value}")
+    return number
+
+
+def empty_data() -> dict[str, list]:
+    return {"series": [], "editions": [], "volumes": [], "locations": []}
+
+
+class Library:
+    """Collection en mémoire, sérialisable en JSON."""
+
+    def __init__(self, data: dict[str, Any] | None = None) -> None:
+        base = empty_data()
+        if data:
+            for key in base:
+                base[key] = list(data.get(key) or [])
+        self.data = base
+
+    # ------------------------------------------------------------ accès
+
+    def _find(self, kind: str, item_id: str | None) -> dict | None:
+        if not item_id:
+            return None
+        return next((x for x in self.data[kind] if x["id"] == item_id), None)
+
+    def _get(self, kind: str, item_id: str | None, label: str) -> dict:
+        item = self._find(kind, item_id)
+        if item is None:
+            raise BibliothequeError("introuvable", f"{label} introuvable")
+        return item
+
+    def series(self, serie_id: str) -> dict:
+        return self._get("series", serie_id, "Série")
+
+    def edition(self, edition_id: str) -> dict:
+        return self._get("editions", edition_id, "Édition")
+
+    def volume(self, volume_id: str) -> dict:
+        return self._get("volumes", volume_id, "Tome")
+
+    def location(self, location_id: str) -> dict:
+        return self._get("locations", location_id, "Emplacement")
+
+    def editions_of(self, serie_id: str) -> list[dict]:
+        return [e for e in self.data["editions"] if e["serie_id"] == serie_id]
+
+    def volumes_of(self, edition_id: str) -> list[dict]:
+        return [v for v in self.data["volumes"] if v["edition_id"] == edition_id]
+
+    def find_series_by_name(self, name: str) -> dict | None:
+        wanted = normalize(name)
+        if not wanted:
+            return None
+        return next((s for s in self.data["series"] if normalize(s["nom"]) == wanted), None)
+
+    def find_volume_by_isbn(self, isbn: str | None) -> dict | None:
+        isbn = normalize_isbn(isbn)
+        if not isbn:
+            return None
+        return next((v for v in self.data["volumes"] if v.get("isbn") == isbn), None)
+
+    # ------------------------------------------------------------ séries
+
+    def save_series(self, payload: dict[str, Any]) -> dict:
+        nom = _text(payload.get("nom"), 300)
+        if not nom:
+            raise BibliothequeError("invalide", "Le nom de la série est obligatoire")
+        type_ = payload.get("type") or "autre"
+        if type_ not in TYPES:
+            raise BibliothequeError("invalide", f"Type inconnu : {type_}")
+        fields = {
+            "nom": nom,
+            "type": type_,
+            "auteurs": _text(payload.get("auteurs"), 500),
+            "notes": _text(payload.get("notes"), 2000),
+        }
+        if payload.get("id"):
+            serie = self.series(payload["id"])
+            serie.update(fields)
+            return serie
+        serie = {"id": _new_id(), **fields, "ajoute_le": _now()}
+        self.data["series"].append(serie)
+        return serie
+
+    def delete_series(self, serie_id: str) -> None:
+        self.series(serie_id)
+        for edition in list(self.editions_of(serie_id)):
+            self.delete_edition(edition["id"])
+        self.data["series"] = [s for s in self.data["series"] if s["id"] != serie_id]
+
+    # ------------------------------------------------------------ éditions
+
+    def save_edition(self, payload: dict[str, Any]) -> dict:
+        nom = _text(payload.get("nom"), 200) or "Originale"
+        fields = {
+            "nom": nom,
+            "editeur": _text(payload.get("editeur"), 200),
+            "tomes_parus": _opt_int(payload.get("tomes_parus")),
+            "terminee": bool(payload.get("terminee")),
+        }
+        if payload.get("id"):
+            edition = self.edition(payload["id"])
+            if payload.get("serie_id") and payload["serie_id"] != edition["serie_id"]:
+                self.series(payload["serie_id"])
+                edition["serie_id"] = payload["serie_id"]
+            edition.update(fields)
+            return edition
+        serie = self.series(payload.get("serie_id"))
+        edition = {"id": _new_id(), "serie_id": serie["id"], **fields, "ajoute_le": _now()}
+        self.data["editions"].append(edition)
+        return edition
+
+    def delete_edition(self, edition_id: str) -> None:
+        self.edition(edition_id)
+        self.data["volumes"] = [v for v in self.data["volumes"] if v["edition_id"] != edition_id]
+        for vol in self.data["volumes"]:
+            if (vol.get("contient") or {}).get("edition_id") == edition_id:
+                vol["contient"] = None
+        self.data["editions"] = [e for e in self.data["editions"] if e["id"] != edition_id]
+
+    # ------------------------------------------------------------ tomes
+
+    def _contient(self, value: Any) -> dict | None:
+        if not value:
+            return None
+        if not isinstance(value, dict):
+            raise BibliothequeError("invalide", "Contenu d'intégrale invalide")
+        edition_id = value.get("edition_id")
+        de = _opt_int(value.get("de"))
+        a = _opt_int(value.get("a"))
+        if not edition_id or de is None or a is None:
+            return None
+        self.edition(edition_id)
+        if a < de:
+            de, a = a, de
+        if a - de > 2000:
+            raise BibliothequeError("invalide", "Plage de tomes trop grande")
+        return {"edition_id": edition_id, "de": de, "a": a}
+
+    def save_volume(self, payload: dict[str, Any], allow_duplicate: bool = False) -> dict:
+        statut = payload.get("statut") or STATUT_POSSEDE
+        if statut not in STATUTS:
+            raise BibliothequeError("invalide", f"Statut inconnu : {statut}")
+        raw_isbn = payload.get("isbn")
+        isbn = normalize_isbn(raw_isbn) if raw_isbn else None
+        if raw_isbn and not isbn:
+            raise BibliothequeError("invalide", f"ISBN invalide : {raw_isbn}")
+        location_id = payload.get("emplacement_id") or None
+        if location_id:
+            self.location(location_id)
+        fields = {
+            "numero": _text(payload.get("numero"), 30),
+            "titre": _text(payload.get("titre"), 300),
+            "isbn": isbn,
+            "couverture": _text(payload.get("couverture"), 1000),
+            "annee": _text(payload.get("annee"), 10),
+            "auteurs": _text(payload.get("auteurs"), 500),
+            "emplacement_id": location_id,
+            "statut": statut,
+            "contient": self._contient(payload.get("contient")),
+            "notes": _text(payload.get("notes"), 2000),
+        }
+        existing = self.find_volume_by_isbn(isbn) if isbn else None
+        if payload.get("id"):
+            volume = self.volume(payload["id"])
+            if existing and existing["id"] != volume["id"] and not allow_duplicate:
+                raise BibliothequeError("doublon", "Un autre tome a déjà cet ISBN")
+            if payload.get("edition_id") and payload["edition_id"] != volume["edition_id"]:
+                self.edition(payload["edition_id"])
+                volume["edition_id"] = payload["edition_id"]
+            if fields["statut"] == STATUT_POSSEDE and volume.get("statut") == STATUT_ENVIE:
+                volume["ajoute_le"] = _now()
+            volume.update(fields)
+            return volume
+        if existing and not allow_duplicate:
+            raise BibliothequeError("doublon", "Ce livre (même ISBN) est déjà dans la bibliothèque")
+        edition = self.edition(payload.get("edition_id"))
+        volume = {"id": _new_id(), "edition_id": edition["id"], **fields, "ajoute_le": _now()}
+        self.data["volumes"].append(volume)
+        return volume
+
+    def delete_volume(self, volume_id: str) -> None:
+        self.volume(volume_id)
+        self.data["volumes"] = [v for v in self.data["volumes"] if v["id"] != volume_id]
+
+    def set_statut(self, volume_id: str, statut: str) -> dict:
+        volume = self.volume(volume_id)
+        payload = {**volume, "statut": statut}
+        return self.save_volume(payload, allow_duplicate=True)
+
+    # ------------------------------------------------------------ emplacements
+
+    def save_location(self, payload: dict[str, Any]) -> dict:
+        piece = _text(payload.get("piece"), 100)
+        etagere = _text(payload.get("etagere"), 100)
+        if not piece and not etagere:
+            raise BibliothequeError("invalide", "Indique au moins une pièce ou une étagère")
+        fields = {"piece": piece, "etagere": etagere}
+        if payload.get("id"):
+            location = self.location(payload["id"])
+            location.update(fields)
+            return location
+        location = {"id": _new_id(), **fields}
+        self.data["locations"].append(location)
+        return location
+
+    def delete_location(self, location_id: str) -> None:
+        self.location(location_id)
+        for vol in self.data["volumes"]:
+            if vol.get("emplacement_id") == location_id:
+                vol["emplacement_id"] = None
+        self.data["locations"] = [x for x in self.data["locations"] if x["id"] != location_id]
+
+    # ------------------------------------------------------------ ajout guidé
+
+    def add_book(self, payload: dict[str, Any]) -> dict:
+        """Ajoute un livre en créant la série et l'édition si besoin.
+
+        payload : serie_id ou serie_nom (+ type, auteurs), edition_id ou
+        edition_nom (+ editeur, tomes_parus), et les champs du tome.
+        """
+        serie_id = payload.get("serie_id")
+        if serie_id:
+            serie = self.series(serie_id)
+        else:
+            nom = payload.get("serie_nom") or payload.get("titre")
+            serie = self.find_series_by_name(nom or "")
+            if serie is None:
+                serie = self.save_series(
+                    {
+                        "nom": nom,
+                        "type": payload.get("type") or "autre",
+                        "auteurs": payload.get("auteurs"),
+                    }
+                )
+        edition_id = payload.get("edition_id")
+        if edition_id:
+            edition = self.edition(edition_id)
+            if edition["serie_id"] != serie["id"]:
+                raise BibliothequeError("invalide", "Cette édition n'appartient pas à la série")
+        else:
+            wanted = normalize(payload.get("edition_nom") or "Originale")
+            edition = next(
+                (e for e in self.editions_of(serie["id"]) if normalize(e["nom"]) == wanted),
+                None,
+            )
+            if edition is None:
+                edition = self.save_edition(
+                    {
+                        "serie_id": serie["id"],
+                        "nom": payload.get("edition_nom") or "Originale",
+                        "editeur": payload.get("editeur"),
+                        "tomes_parus": payload.get("tomes_parus"),
+                    }
+                )
+            elif payload.get("editeur") and not edition.get("editeur"):
+                edition["editeur"] = _text(payload.get("editeur"), 200)
+        volume_payload = {
+            k: payload.get(k)
+            for k in (
+                "numero", "titre", "isbn", "couverture", "annee", "auteurs",
+                "emplacement_id", "statut", "contient", "notes",
+            )
+        }
+        volume_payload["edition_id"] = edition["id"]
+        volume = self.save_volume(volume_payload, allow_duplicate=bool(payload.get("forcer")))
+        return {"serie": serie, "edition": edition, "volume": volume}
+
+    # ------------------------------------------------------------ calculs
+
+    def owned_numbers(self) -> dict[str, set[int]]:
+        """Numéros entiers possédés par édition, intégrales comprises."""
+        owned: dict[str, set[int]] = {e["id"]: set() for e in self.data["editions"]}
+        for vol in self.data["volumes"]:
+            if vol.get("statut") != STATUT_POSSEDE:
+                continue
+            num = numero_int(vol.get("numero"))
+            if num is not None:
+                owned.setdefault(vol["edition_id"], set()).add(num)
+            contient = vol.get("contient")
+            if contient:
+                owned.setdefault(contient["edition_id"], set()).update(
+                    range(contient["de"], contient["a"] + 1)
+                )
+        return owned
+
+    def missing(self) -> dict[str, list[int]]:
+        """Tomes manquants par édition.
+
+        Avec le nombre de tomes parus : de 1 à ce nombre. Sans : les trous
+        entre 1 et le plus grand numéro possédé.
+        """
+        owned = self.owned_numbers()
+        result: dict[str, list[int]] = {}
+        for edition in self.data["editions"]:
+            have = owned.get(edition["id"], set())
+            top = edition.get("tomes_parus") or (max(have) if have else 0)
+            result[edition["id"]] = [n for n in range(1, top + 1) if n not in have]
+        return result
+
+    def wished_numbers(self) -> dict[str, set[str]]:
+        wished: dict[str, set[str]] = {}
+        for vol in self.data["volumes"]:
+            if vol.get("statut") == STATUT_ENVIE:
+                wished.setdefault(vol["edition_id"], set()).add(str(vol.get("numero") or ""))
+        return wished
+
+    def stats(self) -> dict[str, int]:
+        volumes = self.data["volumes"]
+        missing = self.missing()
+        return {
+            "livres": sum(1 for v in volumes if v.get("statut") == STATUT_POSSEDE),
+            "envies": sum(1 for v in volumes if v.get("statut") == STATUT_ENVIE),
+            "series": len(self.data["series"]),
+            "editions": len(self.data["editions"]),
+            "manquants": sum(len(m) for m in missing.values()),
+            "emplacements": len(self.data["locations"]),
+        }
+
+    def recent(self, limit: int = 10) -> list[dict]:
+        owned = [v for v in self.data["volumes"] if v.get("statut") == STATUT_POSSEDE]
+        owned.sort(key=lambda v: v.get("ajoute_le") or "", reverse=True)
+        return owned[:limit]
+
+    def describe_volume(self, volume: dict) -> str:
+        edition = self._find("editions", volume["edition_id"]) or {}
+        serie = self._find("series", edition.get("serie_id")) or {}
+        parts = [serie.get("nom") or "?"]
+        if volume.get("numero"):
+            parts.append(f"T.{volume['numero']}")
+        label = " ".join(parts)
+        if volume.get("titre") and normalize(volume["titre"]) != normalize(serie.get("nom")):
+            label += f" – {volume['titre']}"
+        if edition.get("nom") and normalize(edition["nom"]) != "originale":
+            label += f" ({edition['nom']})"
+        return label
+
+    def sorted_volumes(self, edition_id: str) -> list[dict]:
+        return sorted(self.volumes_of(edition_id), key=lambda v: numero_sort_key(v.get("numero")))
+
+    def snapshot(self) -> dict[str, Any]:
+        """Données complètes + calculs, pour le panneau et la carte."""
+        missing = self.missing()
+        return {
+            **self.data,
+            "manquants": missing,
+            "stats": self.stats(),
+        }
+
+    # ------------------------------------------------------------ recherche locale
+
+    def search(self, query: str, limit: int = 30) -> list[dict]:
+        """Recherche tolérante dans la collection, regroupée par série."""
+        q_words = tokens(query)
+        if not q_words:
+            return []
+        results = []
+        for serie in self.data["series"]:
+            editions = self.editions_of(serie["id"])
+            serie_text = " ".join(
+                [serie["nom"], serie.get("auteurs", ""), serie.get("type", "")]
+                + [f"{e['nom']} {e.get('editeur', '')}" for e in editions]
+            )
+            best = match_score(q_words, serie_text)
+            hits = []
+            for edition in editions:
+                for vol in self.volumes_of(edition["id"]):
+                    vol_text = " ".join(
+                        str(x or "")
+                        for x in (
+                            serie_text, vol.get("titre"), vol.get("auteurs"),
+                            vol.get("numero"), vol.get("isbn"), vol.get("annee"),
+                        )
+                    )
+                    score = match_score(q_words, vol_text)
+                    if vol.get("isbn") and normalize_isbn(query) == vol["isbn"]:
+                        score = 1.0
+                    if score >= 0.6:
+                        hits.append({"volume_id": vol["id"], "score": round(score, 3)})
+                    best = max(best, score)
+            if best >= 0.6:
+                hits.sort(key=lambda h: h["score"], reverse=True)
+                results.append({"serie_id": serie["id"], "score": round(best, 3), "tomes": hits[:20]})
+        results.sort(key=lambda r: r["score"], reverse=True)
+        return results[:limit]

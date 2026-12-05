@@ -1,0 +1,51 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Bibliothèque",
+        "description": "Ajoute la bibliothèque. Tu la géreras ensuite depuis le panneau « Bibliothèque » de la barre latérale."
+      }
+    },
+    "abort": {
+      "already_configured": "La bibliothèque est déjà installée.",
+      "single_instance_allowed": "La bibliothèque est déjà installée."
+    }
+  },
+  "services": {
+    "ajouter_isbn": {
+      "name": "Ajouter par ISBN",
+      "description": "Cherche un livre par son ISBN (BnF puis Open Library) et l'ajoute à la bibliothèque.",
+      "fields": {
+        "isbn": {
+          "name": "ISBN",
+          "description": "ISBN-10 ou ISBN-13 (code-barres EAN)."
+        },
+        "statut": {
+          "name": "Statut",
+          "description": "Possédé ou envie."
+        },
+        "type": {
+          "name": "Type",
+          "description": "Type de la série si elle est créée."
+        }
+      }
+    }
+  },
+  "selector": {
+    "statut": {
+      "options": {
+        "possede": "Possédé",
+        "envie": "Envie"
+      }
+    },
+    "type": {
+      "options": {
+        "bd": "BD",
+        "manga": "Manga",
+        "comics": "Comics",
+        "roman": "Roman",
+        "autre": "Autre"
+      }
+    }
+  }
+}

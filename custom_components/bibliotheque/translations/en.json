@@ -1,0 +1,51 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Library",
+        "description": "Add the library. Manage it from the « Bibliothèque » panel in the sidebar."
+      }
+    },
+    "abort": {
+      "already_configured": "The library is already set up.",
+      "single_instance_allowed": "The library is already set up."
+    }
+  },
+  "services": {
+    "ajouter_isbn": {
+      "name": "Add by ISBN",
+      "description": "Looks up a book by ISBN (BnF, then Open Library) and adds it to the library.",
+      "fields": {
+        "isbn": {
+          "name": "ISBN",
+          "description": "ISBN-10 or ISBN-13 (EAN barcode)."
+        },
+        "statut": {
+          "name": "Status",
+          "description": "Owned or wished."
+        },
+        "type": {
+          "name": "Type",
+          "description": "Type of the series if it is created."
+        }
+      }
+    }
+  },
+  "selector": {
+    "statut": {
+      "options": {
+        "possede": "Owned",
+        "envie": "Wished"
+      }
+    },
+    "type": {
+      "options": {
+        "bd": "Comic (BD)",
+        "manga": "Manga",
+        "comics": "Comics",
+        "roman": "Novel",
+        "autre": "Other"
+      }
+    }
+  }
+}

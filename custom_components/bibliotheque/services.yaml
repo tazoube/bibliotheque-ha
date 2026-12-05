@@ -1,0 +1,25 @@
+ajouter_isbn:
+  fields:
+    isbn:
+      required: true
+      example: "9782723488525"
+      selector:
+        text:
+    statut:
+      default: possede
+      selector:
+        select:
+          translation_key: statut
+          options:
+            - possede
+            - envie
+    type:
+      selector:
+        select:
+          translation_key: type
+          options:
+            - bd
+            - manga
+            - comics
+            - roman
+            - autre

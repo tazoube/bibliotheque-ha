@@ -1,0 +1,180 @@
+"""API websocket utilisée par le panneau et la carte."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import voluptuous as vol
+
+from homeassistant.components import websocket_api
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
+
+from . import lookup
+from .const import DOMAIN, SIGNAL_UPDATED
+from .model import BibliothequeError
+
+
+def _runtime(hass: HomeAssistant):
+    from . import get_runtime  # import tardif : évite la boucle d'import
+
+    return get_runtime(hass)
+
+
+def _payload(hass: HomeAssistant) -> dict[str, Any]:
+    return _runtime(hass).library.snapshot()
+
+
+@callback
+def async_register_websocket(hass: HomeAssistant) -> None:
+    for handler in (
+        ws_get,
+        ws_subscribe,
+        ws_lookup_isbn,
+        ws_search_online,
+        ws_search_local,
+        ws_add,
+        ws_save,
+        ws_delete,
+        ws_set_statut,
+    ):
+        websocket_api.async_register_command(hass, handler)
+
+
+def _run_write(hass, connection, msg, action) -> None:
+    """Exécute une modification, sauvegarde et répond."""
+    try:
+        runtime = _runtime(hass)
+        result = action(runtime.library)
+    except BibliothequeError as err:
+        connection.send_error(msg["id"], err.code, err.message)
+        return
+    except Exception as err:  # noqa: BLE001 - renvoyé au panneau
+        connection.send_error(msg["id"], "erreur", str(err))
+        return
+    runtime.changed()
+    connection.send_result(msg["id"], result)
+
+
+# ---------------------------------------------------------------- lecture
+
+
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/get"})
+@callback
+def ws_get(hass, connection, msg) -> None:
+    connection.send_result(msg["id"], _payload(hass))
+
+
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/subscribe"})
+@callback
+def ws_subscribe(hass, connection, msg) -> None:
+    """Envoie les données puis chaque mise à jour."""
+
+    @callback
+    def forward() -> None:
+        connection.send_event(msg["id"], _payload(hass))
+
+    connection.subscriptions[msg["id"]] = async_dispatcher_connect(hass, SIGNAL_UPDATED, forward)
+    connection.send_result(msg["id"])
+    forward()
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/lookup_isbn", vol.Required("isbn"): str}
+)
+@websocket_api.async_response
+async def ws_lookup_isbn(hass, connection, msg) -> None:
+    result = await lookup.lookup_isbn(async_get_clientsession(hass), msg["isbn"])
+    library = _runtime(hass).library
+    existing = library.find_volume_by_isbn(result.get("isbn"))
+    result["deja_present"] = library.describe_volume(existing) if existing else None
+    connection.send_result(msg["id"], result)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/search_online",
+        vol.Required("query"): vol.All(str, vol.Length(min=1, max=200)),
+    }
+)
+@websocket_api.async_response
+async def ws_search_online(hass, connection, msg) -> None:
+    result = await lookup.search(async_get_clientsession(hass), msg["query"])
+    connection.send_result(msg["id"], result)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/search_local",
+        vol.Required("query"): vol.All(str, vol.Length(max=200)),
+    }
+)
+@callback
+def ws_search_local(hass, connection, msg) -> None:
+    connection.send_result(msg["id"], _runtime(hass).library.search(msg["query"]))
+
+
+# ---------------------------------------------------------------- écriture
+
+KINDS = {
+    "serie": ("save_series", "delete_series"),
+    "edition": ("save_edition", "delete_edition"),
+    "tome": ("save_volume", "delete_volume"),
+    "emplacement": ("save_location", "delete_location"),
+}
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/add", vol.Required("livre"): dict}
+)
+@websocket_api.require_admin
+@callback
+def ws_add(hass, connection, msg) -> None:
+    _run_write(hass, connection, msg, lambda lib: lib.add_book(msg["livre"]))
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/save",
+        vol.Required("kind"): vol.In(list(KINDS)),
+        vol.Required("item"): dict,
+    }
+)
+@websocket_api.require_admin
+@callback
+def ws_save(hass, connection, msg) -> None:
+    method = KINDS[msg["kind"]][0]
+    _run_write(hass, connection, msg, lambda lib: getattr(lib, method)(msg["item"]))
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/delete",
+        vol.Required("kind"): vol.In(list(KINDS)),
+        vol.Required("id"): str,
+    }
+)
+@websocket_api.require_admin
+@callback
+def ws_delete(hass, connection, msg) -> None:
+    method = KINDS[msg["kind"]][1]
+
+    def action(lib):
+        getattr(lib, method)(msg["id"])
+        return {"ok": True}
+
+    _run_write(hass, connection, msg, action)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/set_statut",
+        vol.Required("id"): str,
+        vol.Required("statut"): vol.In(["possede", "envie"]),
+    }
+)
+@websocket_api.require_admin
+@callback
+def ws_set_statut(hass, connection, msg) -> None:
+    _run_write(hass, connection, msg, lambda lib: lib.set_statut(msg["id"], msg["statut"]))
