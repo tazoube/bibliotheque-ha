@@ -111,6 +111,7 @@ class ModelTests(unittest.TestCase):
     def test_cover_flag_reset_on_change(self):
         vol = self.lib.data["volumes"][0]
         vol["couverture_cherchee"] = True
+        vol["couverture"] = "/local/bibliotheque/couvertures/x.jpg"
         self.lib.save_volume({**vol}, allow_duplicate=True)
         self.assertTrue(self.lib.volume(vol["id"])["couverture_cherchee"])
         self.lib.save_volume({**vol, "couverture": ""}, allow_duplicate=True)
