@@ -161,6 +161,21 @@ class BibliothequeRuntime:
         volume["couverture_cherchee"] = False
         self.changed()
 
+    async def upload_cover(self, volume_id: str, data: bytes) -> str:
+        """Photo envoyée depuis le panneau : devient la couverture du tome."""
+        volume = self.library.volume(volume_id)
+        ext = _image_ext(data)
+        if not ext:
+            raise BibliothequeError("invalide", "Ce fichier n'est pas une image JPEG, PNG ou WebP")
+        name = f"{volume.get('isbn') or volume['id']}.{ext}"
+        folder = Path(self.hass.config.path(COVERS_DIR))
+        await self.hass.async_add_executor_job(_write_file, folder, name, data)
+        volume["couverture"] = f"{covers.LOCAL_PREFIX}{name}?v={int(time.time())}"
+        volume["couverture_sha1"] = covers.digest(data)
+        volume["couverture_cherchee"] = True
+        self.changed()
+        return volume["couverture"]
+
     def retry_cover(self, volume_id: str) -> None:
         volume = self.library.volume(volume_id)
         if not volume.get("couverture") or covers.is_auto_url(volume["couverture"]) or volume[
@@ -169,6 +184,16 @@ class BibliothequeRuntime:
             volume["couverture"] = ""
         volume["couverture_cherchee"] = False
         self.changed()
+
+
+def _image_ext(data: bytes) -> str | None:
+    if data[:3] == b"\xff\xd8\xff":
+        return "jpg"
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return "png"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "webp"
+    return None
 
 
 def _read_file(path: Path) -> bytes | None:

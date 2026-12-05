@@ -779,6 +779,8 @@ class BibliothequePanel extends HTMLElement {
         <label class="full">Couverture (adresse de l'image, vide = recherche automatique)<input name="couverture" value="${esc(v.couverture || "")}" ${ro}></label>
         ${admin ? `<div style="grid-column:1/-1" class="row">
           ${v.isbn ? `<button class="b s" type="button" data-a="cover" data-id="${v.id}">Rechercher la couverture</button>` : ""}
+          <button class="b s" type="button" data-a="photoPick" data-id="${v.id}">📷 Photo</button>
+          <input type="file" accept="image/*" capture="environment" data-photo="${v.id}" style="display:none">
           ${v.couverture ? `<button class="b s d" type="button" data-a="coverBad" data-id="${v.id}">Mauvaise image</button>` : ""}</div>` : ""}
         ${v.contient ? `<div class="muted full" style="grid-column:1/-1">Intégrale : contient les tomes ${v.contient.de} à ${v.contient.a} de « ${esc((ix.editions.get(v.contient.edition_id) || {}).nom || "?")} ».</div>` : ""}
         <label class="full">Notes<textarea name="notes" rows="2" ${ro}>${esc(v.notes || "")}</textarea></label>
@@ -831,7 +833,42 @@ class BibliothequePanel extends HTMLElement {
     }
   }
 
+  async _uploadPhoto(input) {
+    const file = input.files && input.files[0];
+    if (!file) return;
+    try {
+      this._toast("Envoi de la photo…");
+      const data = await this._shrink(file, 700);
+      await this._write({ type: "bibliotheque/cover_upload", item_id: input.dataset.photo, data }, "Couverture enregistrée");
+      this._closeDialog();
+    } catch (e) {
+      if (!(e && e.code)) this._toast("Photo illisible : " + (e.message || e));
+    }
+  }
+
+  async _shrink(file, maxSide) {
+    // Réduit la photo (au plus maxSide px de haut) en JPEG, en respectant l'orientation.
+    let bmp;
+    try { bmp = await createImageBitmap(file, { imageOrientation: "from-image" }); }
+    catch (e) {
+      bmp = await new Promise((ok, ko) => {
+        const img = new Image();
+        img.onload = () => ok(img);
+        img.onerror = () => ko(new Error("format non reconnu"));
+        img.src = URL.createObjectURL(file);
+      });
+    }
+    const w = bmp.width, h = bmp.height;
+    const scale = Math.min(1, maxSide / Math.max(w, h));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(w * scale);
+    canvas.height = Math.round(h * scale);
+    canvas.getContext("2d").drawImage(bmp, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL("image/jpeg", 0.85);
+  }
+
   _onChange(ev) {
+    if (ev.target.dataset?.photo) { this._uploadPhoto(ev.target); return; }
     const r = ev.target.dataset?.r;
     if (r === "serie") {
       const f = ev.target.form;
@@ -903,6 +940,7 @@ class BibliothequePanel extends HTMLElement {
           if (this._dialog?.kind === "tome") this._closeDialog();
           break;
         }
+        case "photoPick": this.shadowRoot.querySelector(`input[data-photo="${id}"]`)?.click(); break;
         case "coverBad": await this._write({ type: "bibliotheque/cover_reject", item_id: id }, "Image refusée, recherche d'une autre couverture"); this._closeDialog(); break;
         case "cover": await this._write({ type: "bibliotheque/cover", item_id: id }, "Recherche de la couverture lancée"); this._closeDialog(); break;
         case "acquis": await this._write({ type: "bibliotheque/set_statut", item_id: id, statut: "possede" }, "Bien noté : tu l'as !"); break;

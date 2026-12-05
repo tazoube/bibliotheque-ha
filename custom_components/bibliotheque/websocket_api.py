@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 from typing import Any
 
 import voluptuous as vol
@@ -41,6 +43,7 @@ def async_register_websocket(hass: HomeAssistant) -> None:
         ws_cover,
         ws_cover_test,
         ws_cover_reject,
+        ws_cover_upload,
     ):
         websocket_api.async_register_command(hass, handler)
 
@@ -227,3 +230,34 @@ async def ws_cover_reject(hass, connection, msg) -> None:
         connection.send_error(msg["id"], err.code, err.message)
         return
     connection.send_result(msg["id"], {"ok": True})
+
+
+MAX_UPLOAD = 3 * 1024 * 1024
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/cover_upload",
+        vol.Required("item_id"): str,
+        vol.Required("data"): vol.All(str, vol.Length(max=MAX_UPLOAD * 2)),
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_cover_upload(hass, connection, msg) -> None:
+    """Photo de couverture (base64, éventuellement « data:image/...;base64,… »)."""
+    raw = msg["data"].split(",", 1)[1] if msg["data"].startswith("data:") else msg["data"]
+    try:
+        data = base64.b64decode(raw, validate=True)
+    except (binascii.Error, ValueError):
+        connection.send_error(msg["id"], "invalide", "Image illisible")
+        return
+    if len(data) > MAX_UPLOAD:
+        connection.send_error(msg["id"], "invalide", "Image trop lourde (3 Mo maximum)")
+        return
+    try:
+        url = await _runtime(hass).upload_cover(msg["item_id"], data)
+    except BibliothequeError as err:
+        connection.send_error(msg["id"], err.code, err.message)
+        return
+    connection.send_result(msg["id"], {"couverture": url})
