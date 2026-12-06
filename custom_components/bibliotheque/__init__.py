@@ -152,7 +152,8 @@ class BibliothequeRuntime:
 
     async def list_cover_files(self) -> list[dict]:
         folder = Path(self.hass.config.path(COVERS_DIR))
-        return await self.hass.async_add_executor_job(_list_images, folder)
+        hidden = set(self.library.data["couvertures_rejetees"]) | covers.KNOWN_GENERIC
+        return await self.hass.async_add_executor_job(_list_images, folder, hidden)
 
     async def use_cover_file(self, volume_id: str, name: str) -> str:
         """Utilise une image déjà présente dans le dossier des couvertures."""
@@ -239,13 +240,16 @@ def _image_name(name: str) -> bool:
     return "/" not in name and "\\" not in name and name.lower().endswith(_IMAGE_SUFFIXES)
 
 
-def _list_images(folder: Path) -> list[dict]:
+def _list_images(folder: Path, hidden: set[str]) -> list[dict]:
+    """Images du dossier, sans les couvertures génériques refusées."""
     if not folder.is_dir():
         return []
     files = []
     for path in folder.iterdir():
         if path.is_file() and _image_name(path.name):
             stat = path.stat()
+            if stat.st_size < 50000 and covers.digest(path.read_bytes()) in hidden:
+                continue
             files.append({
                 "nom": path.name,
                 "url": f"{covers.LOCAL_PREFIX}{path.name}?v={int(stat.st_mtime)}",
