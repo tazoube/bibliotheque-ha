@@ -46,13 +46,13 @@ button.b:disabled{opacity:.5;cursor:default}
 .chips{display:flex;gap:6px;flex-wrap:wrap}
 .chip{border:1px solid var(--divider-color);background:var(--card-background-color);color:var(--primary-text-color);border-radius:16px;padding:5px 12px;font-size:13px;cursor:pointer}
 .chip.on{background:var(--primary-color);color:var(--text-primary-color,#fff);border-color:var(--primary-color)}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:14px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:12px}
 .card{background:var(--card-background-color);border-radius:12px;box-shadow:var(--ha-card-box-shadow,0 1px 3px rgba(0,0,0,.2));overflow:hidden;cursor:pointer;display:flex;flex-direction:column}
 .card .cov{position:relative;aspect-ratio:2/3;background:var(--secondary-background-color);display:flex;align-items:center;justify-content:center;overflow:hidden}
 .card .cov img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 .ph{font-size:30px;font-weight:600;color:var(--secondary-text-color);text-transform:uppercase}
-.card .inf{padding:8px 10px}
-.card .t{font-weight:500;font-size:14px;line-height:1.25;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.card .inf{padding:7px 8px}
+.card .t{font-weight:500;font-size:13.5px;line-height:1.25;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
 .muted{color:var(--secondary-text-color);font-size:12.5px}
 .badge{display:inline-block;font-size:11px;padding:1px 7px;border-radius:10px;background:var(--secondary-background-color);color:var(--secondary-text-color);margin-right:4px}
 .badge.m{background:rgba(255,152,0,.18);color:var(--warning-color,#ff9800)}
@@ -97,7 +97,7 @@ button.b:disabled{opacity:.5;cursor:default}
 .stats{display:flex;gap:18px;flex-wrap:wrap;margin-bottom:14px}
 .stats div{font-size:13px;color:var(--secondary-text-color)}
 .stats b{display:block;font-size:22px;color:var(--primary-text-color);font-weight:500}
-@media(max-width:600px){.tiles{grid-template-columns:repeat(auto-fill,minmax(52px,1fr));gap:6px}.fg{grid-template-columns:1fr}main{padding:10px}.grid{grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:10px}}
+@media(max-width:600px){.tiles{grid-template-columns:repeat(auto-fill,minmax(52px,1fr));gap:6px}.fg{grid-template-columns:1fr}main{padding:10px}.grid{grid-template-columns:repeat(auto-fill,minmax(84px,1fr));gap:8px}}
 `;
 
 class BibliothequePanel extends HTMLElement {
@@ -305,13 +305,17 @@ class BibliothequePanel extends HTMLElement {
     if (!(this._filter.q && this._localHits)) {
       keys.sort((a, b) => norm((ix.univers.get(a) || {}).nom).localeCompare(norm((ix.univers.get(b) || {}).nom)));
     }
-    box.innerHTML = keys.map((k) => {
+    // D'abord toutes les séries seules dans leur univers, côte à côte ;
+    // puis chaque univers à plusieurs séries, avec son titre.
+    const singles = [];
+    const blocks = [];
+    keys.forEach((k) => {
       const u = ix.univers.get(k);
       const ss = groups.get(k);
-      const single = ss.length === 1 && u && norm(u.nom) === norm(ss[0].nom);
-      return `<div class="uni">${single ? "" : `<h3 class="uh">${esc(u ? u.nom : "Sans univers")} <span class="muted">${ss.length} série${ss.length > 1 ? "s" : ""}</span></h3>`}
-        ${this._cards(ix, ss)}</div>`;
-    }).join("");
+      if (ss.length === 1) singles.push(ss[0]);
+      else blocks.push(`<div class="uni"><h3 class="uh">${esc(u ? u.nom : "Sans univers")} <span class="muted">${ss.length} séries</span></h3>${this._cards(ix, ss)}</div>`);
+    });
+    box.innerHTML = (singles.length ? `<div class="uni">${this._cards(ix, singles)}</div>` : "") + blocks.join("");
   }
 
   _cards(ix, list) {
