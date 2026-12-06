@@ -45,7 +45,10 @@ envies: 5     # envies listées (0 = masqué)
 La couverture est cherchée automatiquement à partir de l'ISBN : BnF, puis Google Books, puis Open Library. L'image trouvée est copiée dans `/config/www/bibliotheque/couvertures/` et servie localement. Dans la fiche d'un tome :
 - **Rechercher la couverture** relance la recherche ;
 - **Mauvaise image** refuse l'image (elle ne sera plus jamais utilisée) et cherche ailleurs ;
-- **📷 Photo** prend la couverture en photo avec le téléphone (ou choisit une image). Elle est réduite à 700 px et enregistrée dans HA.
+- **📷 Photo** prend la couverture en photo avec le téléphone (ou choisit une image). Elle est réduite à 700 px et enregistrée dans HA ;
+- **🗂 Image déjà dans HA** choisit une image du dossier `/config/www/bibliotheque/couvertures` (on peut y déposer des fichiers par Samba).
+
+« Rechercher la couverture » dit si une image a été trouvée et sur quel site.
 
 Tu peux aussi coller l'adresse d'une image.
 

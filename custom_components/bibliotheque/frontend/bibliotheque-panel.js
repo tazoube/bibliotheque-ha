@@ -595,7 +595,9 @@ class BibliothequePanel extends HTMLElement {
       : d.kind === "edition" ? this._dlgEdition(d)
       : d.kind === "tome" ? this._dlgTome(d)
       : d.kind === "missing" ? this._dlgMissing(d)
-      : d.kind === "loc" ? this._dlgLoc(d) : "";
+      : d.kind === "loc" ? this._dlgLoc(d)
+      : d.kind === "msg" ? this._dlgMsg(d)
+      : d.kind === "pick" ? this._dlgPick(d) : "";
     const ov = document.createElement("div");
     ov.className = "ov";
     ov.innerHTML = `<div class="dlg">${html}</div>`;
@@ -811,6 +813,7 @@ class BibliothequePanel extends HTMLElement {
         ${admin ? `<div style="grid-column:1/-1" class="row">
           ${v.isbn ? `<button class="b s" type="button" data-a="cover" data-id="${v.id}">Rechercher la couverture</button>` : ""}
           <button class="b s" type="button" data-a="photoPick" data-id="${v.id}">📷 Photo</button>
+          <button class="b s" type="button" data-a="pickFile" data-id="${v.id}">🗂 Image déjà dans HA</button>
           <input type="file" accept="image/*" capture="environment" data-photo="${v.id}" style="display:none">
           ${v.couverture ? `<button class="b s d" type="button" data-a="coverBad" data-id="${v.id}">Mauvaise image</button>` : ""}</div>` : ""}
         ${v.contient ? `<div class="muted full" style="grid-column:1/-1">Intégrale : contient les tomes ${v.contient.de} à ${v.contient.a} de « ${esc((ix.editions.get(v.contient.edition_id) || {}).nom || "?")} ».</div>` : ""}
@@ -834,6 +837,35 @@ class BibliothequePanel extends HTMLElement {
       <div class="acts"><button class="b" data-a="close">Fermer</button></div>`;
   }
 
+  _dlgMsg(d) {
+    return `<h3>${esc(d.title)}</h3><div>${esc(d.text)}</div>
+      <div class="acts">${d.back ? `<button class="b" data-a="msgBack" data-id="${d.back}">Retour au tome</button>` : ""}<button class="b p" data-a="close">OK</button></div>`;
+  }
+
+  _dlgPick(d) {
+    const ix = this._idx();
+    const v = ix.d.volumes.find((x) => x.id === d.volumeId) || {};
+    let body;
+    if (d.files === null) body = `<div class="empty"><span class="spin"></span> Lecture du dossier…</div>`;
+    else if (d.error) body = `<div class="err">${esc(d.error)}</div>`;
+    else {
+      const q = norm(d.q);
+      let files = d.files.filter((f) => !q || norm(f.nom).includes(q));
+      // Le fichier qui porte l'ISBN du tome d'abord
+      if (v.isbn) files = files.sort((a, b) => (b.nom.includes(v.isbn) ? 1 : 0) - (a.nom.includes(v.isbn) ? 1 : 0));
+      body = files.length
+        ? `<div class="tiles" style="grid-template-columns:repeat(auto-fill,minmax(90px,1fr))">${files.map((f) => `
+            <div class="tile own" data-a="useFile" data-nom="${esc(f.nom)}" title="${esc(f.nom)}" style="${v.isbn && f.nom.includes(v.isbn) ? "border-color:var(--primary-color)" : ""}">
+              <img loading="lazy" src="${esc(f.url)}" alt="" onerror="this.remove()"><span class="n">${esc(f.nom.replace(/\.[a-z]+$/i, ""))}</span></div>`).join("")}</div>`
+        : `<div class="muted">Aucune image${q ? " ne correspond" : " dans le dossier"}.</div>`;
+    }
+    return `<h3>Image déjà dans HA</h3>
+      <div class="muted" style="margin-bottom:8px">Dossier <code>/config/www/bibliotheque/couvertures</code>. Tu peux y déposer des images (par le partage Samba, par exemple) : elles apparaîtront ici.</div>
+      <input id="pickq" class="grow" style="width:100%;margin-bottom:6px" placeholder="Filtrer par nom de fichier (ISBN…)" value="${esc(d.q)}">
+      ${body}
+      <div class="acts"><button class="b" data-a="close">Fermer</button></div>`;
+  }
+
   _dlgLoc(d) {
     const l = d.item || {};
     return `<h3>Modifier l'emplacement</h3>
@@ -852,6 +884,17 @@ class BibliothequePanel extends HTMLElement {
 
   _onInput(ev) {
     const t = ev.target;
+    if (t.id === "pickq" && this._dialog?.kind === "pick") {
+      this._dialog.q = t.value;
+      clearTimeout(this._pTimer);
+      this._pTimer = setTimeout(() => {
+        const pos = t.selectionStart;
+        this._renderDialog();
+        const ni = this.shadowRoot.getElementById("pickq");
+        if (ni) { ni.focus(); ni.setSelectionRange(pos, pos); }
+      }, 200);
+      return;
+    }
     if (t.id === "q") {
       this._filter.q = t.value;
       clearTimeout(this._qTimer);
@@ -973,7 +1016,37 @@ class BibliothequePanel extends HTMLElement {
         }
         case "photoPick": this.shadowRoot.querySelector(`input[data-photo="${id}"]`)?.click(); break;
         case "coverBad": await this._write({ type: "bibliotheque/cover_reject", item_id: id }, "Image refusée, recherche d'une autre couverture"); this._closeDialog(); break;
-        case "cover": await this._write({ type: "bibliotheque/cover", item_id: id }, "Recherche de la couverture lancée"); this._closeDialog(); break;
+        case "cover": {
+          el.disabled = true;
+          el.textContent = "Recherche en cours…";
+          const names = { bnf: "la BnF", google: "Google Books", openlibrary: "Open Library" };
+          let res;
+          try { res = await this._write({ type: "bibliotheque/cover", item_id: id }); }
+          finally { el.disabled = false; el.textContent = "Rechercher la couverture"; }
+          if (res && res.trouve) {
+            this._dialog = { kind: "msg", title: "Couverture trouvée", text: `Image trouvée sur ${names[res.trouve] || res.trouve}.` };
+          } else {
+            this._dialog = { kind: "msg", title: "Aucune couverture trouvée",
+              text: "Ni la BnF, ni Google Books, ni Open Library n'ont d'image pour cet ISBN. Tu peux prendre une photo (📷 Photo), choisir une image déjà dans HA (🗂) ou coller l'adresse d'une image.",
+              back: id };
+          }
+          this._renderDialog();
+          break;
+        }
+        case "msgBack": this._dialog = { kind: "tome", item: ix.d.volumes.find((v) => v.id === el.dataset.id) }; this._renderDialog(); break;
+        case "pickFile": {
+          this._dialog = { kind: "pick", volumeId: id, files: null, q: "" };
+          this._renderDialog();
+          try { this._dialog.files = await this._ws({ type: "bibliotheque/cover_files" }); }
+          catch (e) { this._dialog.files = []; this._dialog.error = e.message || String(e); }
+          if (this._dialog?.kind === "pick") this._renderDialog();
+          break;
+        }
+        case "useFile": {
+          await this._write({ type: "bibliotheque/cover_use_file", item_id: this._dialog.volumeId, nom: el.dataset.nom }, "Couverture enregistrée");
+          this._closeDialog();
+          break;
+        }
         case "acquis": await this._write({ type: "bibliotheque/set_statut", item_id: id, statut: "possede" }, "Bien noté : tu l'as !"); break;
         case "rename": {
           const kind = el.dataset.k;

@@ -44,6 +44,8 @@ def async_register_websocket(hass: HomeAssistant) -> None:
         ws_cover_test,
         ws_cover_reject,
         ws_cover_upload,
+        ws_cover_files,
+        ws_cover_use_file,
     ):
         websocket_api.async_register_command(hass, handler)
 
@@ -192,15 +194,41 @@ def ws_set_statut(hass, connection, msg) -> None:
     {vol.Required("type"): f"{DOMAIN}/cover", vol.Required("item_id"): str}
 )
 @websocket_api.require_admin
-@callback
-def ws_cover(hass, connection, msg) -> None:
-    """Relance la recherche de couverture d'un tome."""
+@websocket_api.async_response
+async def ws_cover(hass, connection, msg) -> None:
+    """Recherche immédiate de la couverture d'un tome ; dit si elle a été trouvée."""
     try:
-        _runtime(hass).retry_cover(msg["item_id"])
+        source = await _runtime(hass).search_cover_now(msg["item_id"])
     except BibliothequeError as err:
         connection.send_error(msg["id"], err.code, err.message)
         return
-    connection.send_result(msg["id"], {"ok": True})
+    connection.send_result(msg["id"], {"trouve": source})
+
+
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/cover_files"})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_cover_files(hass, connection, msg) -> None:
+    """Images déjà présentes dans /config/www/bibliotheque/couvertures."""
+    connection.send_result(msg["id"], await _runtime(hass).list_cover_files())
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/cover_use_file",
+        vol.Required("item_id"): str,
+        vol.Required("nom"): vol.All(str, vol.Length(min=1, max=200)),
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_cover_use_file(hass, connection, msg) -> None:
+    try:
+        url = await _runtime(hass).use_cover_file(msg["item_id"], msg["nom"])
+    except BibliothequeError as err:
+        connection.send_error(msg["id"], err.code, err.message)
+        return
+    connection.send_result(msg["id"], {"couverture": url})
 
 
 @websocket_api.websocket_command(

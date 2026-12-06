@@ -98,22 +98,26 @@ class BibliothequeRuntime:
         )
 
     async def _fetch_covers(self) -> None:
-        session = async_get_clientsession(self.hass)
-        folder = Path(self.hass.config.path(COVERS_DIR))
         for _ in range(500):  # garde-fou
             volume = next((v for v in self.library.data["volumes"] if _needs_cover(v)), None)
             if volume is None:
                 return
-            rejected = set(self.library.data["couvertures_rejetees"])
+            await self._cover_one(volume)
+
+    async def _cover_one(self, volume: dict, keep_existing: bool = False) -> str | None:
+        """Cherche et enregistre la couverture d'un tome. Renvoie la source ou None."""
+        session = async_get_clientsession(self.hass)
+        folder = Path(self.hass.config.path(COVERS_DIR))
+        for _ in range(3):  # une image générique refusée relance une fois les sources
             found = await covers.find_cover(
                 session,
                 volume.get("isbn"),
                 covers.ark_from_url(volume.get("couverture")),
-                rejected=rejected,
+                rejected=set(self.library.data["couvertures_rejetees"]),
             )
             current = self.library._find("volumes", volume["id"])
             if current is None:
-                continue
+                return None
             if found:
                 # Même image que pour un AUTRE livre : c'est une couverture générique.
                 twins = [
@@ -128,11 +132,43 @@ class BibliothequeRuntime:
                 current["couverture"] = f"{covers.LOCAL_PREFIX}{name}?v={int(time.time())}"
                 current["couverture_sha1"] = found["sha1"]
                 _LOGGER.debug("Couverture %s trouvée (%s)", name, found["source"])
-            elif covers.is_auto_url(current.get("couverture")):
+            elif covers.is_auto_url(current.get("couverture")) and not keep_existing:
                 current["couverture"] = ""
             current["couverture_cherchee"] = True
             self.store.async_delay_save(lambda: self.library.data, 1)
             async_dispatcher_send(self.hass, SIGNAL_UPDATED)
+            return found["source"] if found else None
+        return None
+
+    async def search_cover_now(self, volume_id: str) -> str | None:
+        """« Rechercher la couverture » : recherche immédiate, la source trouvée ou None.
+
+        Si rien n'est trouvé, l'image actuelle (photo, fichier choisi) est conservée.
+        """
+        volume = self.library.volume(volume_id)
+        if not volume.get("isbn"):
+            raise BibliothequeError("invalide", "Ce tome n'a pas d'ISBN : la recherche en ligne est impossible")
+        return await self._cover_one(volume, keep_existing=True)
+
+    async def list_cover_files(self) -> list[dict]:
+        folder = Path(self.hass.config.path(COVERS_DIR))
+        return await self.hass.async_add_executor_job(_list_images, folder)
+
+    async def use_cover_file(self, volume_id: str, name: str) -> str:
+        """Utilise une image déjà présente dans le dossier des couvertures."""
+        volume = self.library.volume(volume_id)
+        folder = Path(self.hass.config.path(COVERS_DIR))
+        path = (folder / name).resolve()
+        if path.parent != folder.resolve() or not _image_name(name):
+            raise BibliothequeError("invalide", "Fichier refusé")
+        data = await self.hass.async_add_executor_job(_read_file, path)
+        if not data:
+            raise BibliothequeError("introuvable", "Fichier introuvable")
+        volume["couverture"] = f"{covers.LOCAL_PREFIX}{name}?v={int(time.time())}"
+        volume["couverture_sha1"] = covers.digest(data)
+        volume["couverture_cherchee"] = True
+        self.changed()
+        return volume["couverture"]
 
     def _reject_hash(self, sha1: str) -> None:
         """Image refusée : plus jamais utilisée, les tomes concernés sont recherchés à nouveau."""
@@ -194,6 +230,30 @@ def _image_ext(data: bytes) -> str | None:
     if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
         return "webp"
     return None
+
+
+_IMAGE_SUFFIXES = (".jpg", ".jpeg", ".png", ".webp", ".gif")
+
+
+def _image_name(name: str) -> bool:
+    return "/" not in name and "\\" not in name and name.lower().endswith(_IMAGE_SUFFIXES)
+
+
+def _list_images(folder: Path) -> list[dict]:
+    if not folder.is_dir():
+        return []
+    files = []
+    for path in folder.iterdir():
+        if path.is_file() and _image_name(path.name):
+            stat = path.stat()
+            files.append({
+                "nom": path.name,
+                "url": f"{covers.LOCAL_PREFIX}{path.name}?v={int(stat.st_mtime)}",
+                "octets": stat.st_size,
+                "modifie": int(stat.st_mtime),
+            })
+    files.sort(key=lambda f: f["modifie"], reverse=True)
+    return files
 
 
 def _read_file(path: Path) -> bytes | None:
