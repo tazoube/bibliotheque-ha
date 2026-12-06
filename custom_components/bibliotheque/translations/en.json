@@ -47,5 +47,16 @@
         "autre": "Other"
       }
     }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Library options",
+        "description": "Google Books API key (optional, free): used when the BnF does not find a book or does not answer. Leave empty to not use Google Books.",
+        "data": {
+          "google_api_key": "Google Books API key"
+        }
+      }
+    }
   }
 }

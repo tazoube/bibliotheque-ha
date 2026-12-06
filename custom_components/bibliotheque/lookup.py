@@ -361,6 +361,67 @@ async def ol_search(session: aiohttp.ClientSession, query: str) -> list[dict]:
     return [ol_doc_to_candidate(d) for d in (data or {}).get("docs", []) if d.get("title")]
 
 
+# ---------------------------------------------------------------- Google Books
+
+GOOGLE_API = "https://www.googleapis.com/books/v1/volumes"
+
+
+class GoogleKeyError(aiohttp.ClientError):
+    """Clé Google Books refusée."""
+
+
+def google_item_to_candidate(item: dict[str, Any]) -> dict[str, Any]:
+    info = item.get("volumeInfo") or {}
+    full_title = clean(info.get("title"))
+    serie, numero, rest = parse_series_title(full_title)
+    series_info = info.get("seriesInfo") or {}
+    numero = numero or extract_number(series_info.get("bookDisplayNumber"))
+    isbn = None
+    for ident in info.get("industryIdentifiers") or []:
+        if ident.get("type") in ("ISBN_13", "ISBN_10"):
+            isbn = normalize_isbn(ident.get("identifier"))
+            if isbn:
+                break
+    links = info.get("imageLinks") or {}
+    cover = links.get("thumbnail") or links.get("smallThumbnail") or ""
+    if cover:
+        cover = cover.replace("http://", "https://").replace("&edge=curl", "")
+    return _candidate(
+        source="google",
+        serie=serie,
+        numero=numero,
+        titre=clean(info.get("subtitle")) or rest,
+        auteurs=", ".join(clean(a) for a in (info.get("authors") or [])[:6]),
+        editeur=clean(info.get("publisher")),
+        annee=_year(str(info.get("publishedDate") or "")),
+        isbn=isbn,
+        couverture=cover,
+        ref=clean(item.get("id")),
+    )
+
+
+async def _google_query(session: aiohttp.ClientSession, params: dict[str, str], key: str) -> list[dict]:
+    query = "&".join(f"{k}={quote(v)}" for k, v in {**params, "key": key}.items())
+    async with session.get(f"{GOOGLE_API}?{query}", headers=HEADERS, timeout=TIMEOUT) as resp:
+        if resp.status in (400, 403):
+            raise GoogleKeyError("clé d'API refusée (vérifie-la dans les options de l'intégration)")
+        resp.raise_for_status()
+        data = await resp.json(content_type=None)
+    return [google_item_to_candidate(i) for i in (data or {}).get("items") or []]
+
+
+async def google_by_isbn(session: aiohttp.ClientSession, isbn13: str, key: str) -> list[dict]:
+    return await _google_query(session, {"q": f"isbn:{isbn13}", "maxResults": "3"}, key)
+
+
+async def google_search(session: aiohttp.ClientSession, query: str, key: str) -> list[dict]:
+    return await _google_query(
+        session,
+        {"q": query, "maxResults": "20", "printType": "books", "langRestrict": "fr"},
+        key,
+    )
+
+
 # ---------------------------------------------------------------- Combiné
 
 
@@ -378,8 +439,10 @@ def _dedupe(candidates: list[dict]) -> list[dict]:
     return out
 
 
-async def lookup_isbn(session: aiohttp.ClientSession, raw: str) -> dict[str, Any]:
-    """Cherche un ISBN : BnF d'abord, Open Library si la BnF ne trouve rien."""
+async def lookup_isbn(
+    session: aiohttp.ClientSession, raw: str, google_key: str | None = None
+) -> dict[str, Any]:
+    """Cherche un ISBN : BnF, puis Google Books (avec une clé), puis Open Library."""
     isbn = normalize_isbn(raw)
     if not isbn:
         return {"isbn": None, "resultats": [], "erreurs": ["ISBN invalide"]}
@@ -389,6 +452,11 @@ async def lookup_isbn(session: aiohttp.ClientSession, raw: str) -> dict[str, Any
         results = await bnf_by_isbn(session, isbn)
     except (aiohttp.ClientError, asyncio.TimeoutError) as err:
         errors.append(f"BnF : {err}")
+    if not results and google_key:
+        try:
+            results = await google_by_isbn(session, isbn, google_key)
+        except (aiohttp.ClientError, asyncio.TimeoutError) as err:
+            errors.append(f"Google Books : {err}")
     if not results:
         try:
             results = await ol_by_isbn(session, isbn)
@@ -399,10 +467,12 @@ async def lookup_isbn(session: aiohttp.ClientSession, raw: str) -> dict[str, Any
     return {"isbn": isbn, "resultats": _dedupe(results), "erreurs": errors}
 
 
-async def search(session: aiohttp.ClientSession, query: str, limit: int = 30) -> dict[str, Any]:
-    """Recherche par mots sur la BnF et Open Library, classée par pertinence."""
+async def search(
+    session: aiohttp.ClientSession, query: str, limit: int = 30, google_key: str | None = None
+) -> dict[str, Any]:
+    """Recherche par mots sur la BnF, Google Books (avec une clé) et Open Library."""
     if looks := normalize_isbn(query):
-        return await lookup_isbn(session, looks)
+        return await lookup_isbn(session, looks, google_key)
     errors: list[str] = []
 
     async def safe(name: str, coro) -> list[dict]:
@@ -412,13 +482,17 @@ async def search(session: aiohttp.ClientSession, query: str, limit: int = 30) ->
             errors.append(f"{name} : {err}")
             return []
 
-    bnf, ol = await asyncio.gather(
+    async def nothing() -> list[dict]:
+        return []
+
+    bnf, google, ol = await asyncio.gather(
         safe("BnF", bnf_search(session, query)),
+        safe("Google Books", google_search(session, query, google_key)) if google_key else nothing(),
         safe("Open Library", ol_search(session, query)),
     )
     q_words = tokens(query)
     ranked = []
-    for cand in _dedupe(bnf + ol):
+    for cand in _dedupe(bnf + google + ol):
         text = " ".join(
             str(cand.get(k) or "")
             for k in ("serie", "numero", "titre", "auteurs", "editeur", "collection", "annee")

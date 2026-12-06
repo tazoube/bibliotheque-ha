@@ -275,6 +275,16 @@ def _write_file(folder: Path, name: str, data: bytes) -> None:
 type BibliothequeConfigEntry = ConfigEntry[BibliothequeRuntime]
 
 
+CONF_GOOGLE_KEY = "google_api_key"
+
+
+def google_key(hass: HomeAssistant) -> str | None:
+    """Clé Google Books saisie dans les options de l'intégration (ou None)."""
+    entries = hass.config_entries.async_loaded_entries(DOMAIN)
+    key = (entries[0].options.get(CONF_GOOGLE_KEY) or "").strip() if entries else ""
+    return key or None
+
+
 def get_runtime(hass: HomeAssistant) -> BibliothequeRuntime:
     entries = hass.config_entries.async_loaded_entries(DOMAIN)
     if not entries:
@@ -292,7 +302,9 @@ async def async_setup(hass: HomeAssistant, config: dict[str, Any]) -> bool:
 
     async def ajouter_isbn(call: ServiceCall) -> ServiceResponse:
         runtime = get_runtime(hass)
-        found = await lookup.lookup_isbn(async_get_clientsession(hass), call.data["isbn"])
+        found = await lookup.lookup_isbn(
+            async_get_clientsession(hass), call.data["isbn"], google_key(hass)
+        )
         if not found["isbn"]:
             raise ServiceValidationError(f"ISBN invalide : {call.data['isbn']}")
         if not found["resultats"]:

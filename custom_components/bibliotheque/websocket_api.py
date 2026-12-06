@@ -93,7 +93,9 @@ def ws_subscribe(hass, connection, msg) -> None:
 )
 @websocket_api.async_response
 async def ws_lookup_isbn(hass, connection, msg) -> None:
-    result = await lookup.lookup_isbn(async_get_clientsession(hass), msg["isbn"])
+    from . import google_key
+
+    result = await lookup.lookup_isbn(async_get_clientsession(hass), msg["isbn"], google_key(hass))
     library = _runtime(hass).library
     existing = library.find_volume_by_isbn(result.get("isbn"))
     result["deja_present"] = library.describe_volume(existing) if existing else None
@@ -108,7 +110,9 @@ async def ws_lookup_isbn(hass, connection, msg) -> None:
 )
 @websocket_api.async_response
 async def ws_search_online(hass, connection, msg) -> None:
-    result = await lookup.search(async_get_clientsession(hass), msg["query"])
+    from . import google_key
+
+    result = await lookup.search(async_get_clientsession(hass), msg["query"], google_key=google_key(hass))
     connection.send_result(msg["id"], result)
 
 

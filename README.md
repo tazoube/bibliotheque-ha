@@ -19,6 +19,15 @@ Intégration Home Assistant pour gérer une collection de livres papier, en part
 
 Un panneau **Bibliothèque** apparaît alors dans la barre latérale.
 
+## Clé Google Books (facultative)
+
+La BnF ne connaît pas les livres belges (dépôt légal à la KBR), ni certaines éditions étrangères, et elle peut être injoignable. Avec une clé d'API Google Books gratuite, la recherche devient : BnF → Google Books → Open Library.
+
+1. Sur https://console.cloud.google.com, crée un projet (ou prends-en un existant).
+2. « API et services » → « Bibliothèque » → active **Books API**.
+3. « API et services » → « Identifiants » → « Créer des identifiants » → **Clé API**. Tu peux la restreindre à « Books API ».
+4. Dans Home Assistant : Paramètres → Appareils et services → Bibliothèque → **Configurer**, colle la clé.
+
 ## Ce qui est créé
 
 | Entité | Contenu |
