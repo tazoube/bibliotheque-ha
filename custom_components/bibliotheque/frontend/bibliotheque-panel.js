@@ -1037,7 +1037,7 @@ class BibliothequePanel extends HTMLElement {
             this._dialog = { kind: "msg", title: "Couverture trouvée", text: `Image trouvée sur ${names[res.trouve] || res.trouve}.` };
           } else {
             this._dialog = { kind: "msg", title: "Aucune couverture trouvée",
-              text: "Ni la BnF, ni Google Books, ni Open Library n'ont d'image pour cet ISBN. Tu peux prendre une photo (📷 Photo), choisir une image déjà dans HA (🗂) ou coller l'adresse d'une image.",
+              text: "Ni Google Books ni Open Library n'ont d'image pour cet ISBN. Tu peux prendre une photo (📷 Photo), choisir une image déjà dans HA (🗂) ou coller l'adresse d'une image.",
               back: id };
           }
           this._renderDialog();

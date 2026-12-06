@@ -9,6 +9,7 @@ import asyncio
 from itertools import combinations
 import logging
 import re
+import time
 from typing import Any
 from urllib.parse import quote
 import xml.etree.ElementTree as ET
@@ -210,15 +211,46 @@ def parse_bnf_response(xml_text: str) -> list[dict[str, Any]]:
     return candidates
 
 
+# Si la BnF refuse la connexion, on la laisse tranquille un moment
+# (Open Library prend le relais) au lieu d'insister à chaque livre.
+BNF_PAUSE = 15 * 60
+_bnf_paused_until = 0.0
+
+
+class BnfPaused(aiohttp.ClientError):
+    """La BnF est mise en pause après un refus de connexion."""
+
+
+def bnf_pause_remaining() -> int:
+    return max(0, int(_bnf_paused_until - time.monotonic()))
+
+
 async def _bnf_query(session: aiohttp.ClientSession, cql: str, maximum: int = 20) -> list[dict]:
+    global _bnf_paused_until
+    if bnf_pause_remaining():
+        raise BnfPaused(f"BnF injoignable, nouvel essai dans {bnf_pause_remaining() // 60 + 1} min")
     url = (
         f"{BNF_SRU}?version=1.2&operation=searchRetrieve&recordSchema=unimarcxchange"
         f"&maximumRecords={maximum}&query={quote(cql)}"
     )
-    async with session.get(url, headers=HEADERS, timeout=TIMEOUT) as resp:
-        resp.raise_for_status()
-        text = await resp.text()
-    return parse_bnf_response(text)
+    last_error: Exception | None = None
+    for attempt in range(2):
+        try:
+            async with session.get(url, headers=HEADERS, timeout=TIMEOUT) as resp:
+                if resp.status in (429, 503):
+                    raise aiohttp.ClientResponseError(
+                        resp.request_info, resp.history, status=resp.status, message="trop de requêtes"
+                    )
+                resp.raise_for_status()
+                text = await resp.text()
+            return parse_bnf_response(text)
+        except (aiohttp.ClientConnectionError, aiohttp.ClientResponseError, asyncio.TimeoutError) as err:
+            last_error = err
+            if attempt == 0:
+                await asyncio.sleep(1.5)
+    _bnf_paused_until = time.monotonic() + BNF_PAUSE
+    _LOGGER.warning("BnF injoignable (%s) : pause de %d min, Open Library prend le relais", last_error, BNF_PAUSE // 60)
+    raise aiohttp.ClientError(str(last_error))
 
 
 def _cql_escape(word: str) -> str:

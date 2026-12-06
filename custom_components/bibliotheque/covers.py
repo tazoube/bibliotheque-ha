@@ -130,12 +130,8 @@ async def find_cover(
 
     Renvoie {source, data, ext} ou None. `trace` reçoit le détail des essais.
     """
-    if not ark and isbn:
-        ark = await _bnf_ark(session, isbn, trace)
-    if ark:
-        found = await _download(session, BNF_COVER.format(ark=ark), trace, "bnf", rejected)
-        if found:
-            return {"source": "bnf", "data": found[0], "ext": found[1], "sha1": _digest(found[0])}
+    # Le service de couvertures de la BnF répond en erreur à Home Assistant :
+    # on ne l'interroge plus (ça évitait aussi de surcharger la BnF).
     if isbn:
         found = await _download(session, GOOGLE_COVER.format(isbn=isbn), trace, "google", rejected)
         if found:
