@@ -346,11 +346,22 @@ class BibliothequePanel extends HTMLElement {
         ${admin ? `<button class="b s" data-a="editSerie">Modifier</button><button class="b s" data-a="addEdition">+ Édition</button><button class="b s d" data-a="delSerie">Supprimer</button>` : ""}</div>
       <h2 style="margin-top:10px">${esc(s.nom)}</h2>
       <div class="muted"><span class="badge">${TYPES[s.type] || s.type}</span>${esc(s.auteurs || "")}</div>
-      <div class="muted" style="margin-top:4px">Univers : ${esc((ix.univers.get(s.univers_id) || {}).nom || "—")} · Propriétaire : ${esc((ix.personnes.get(s.personne_id) || {}).nom || "personne")}</div>
+      <div class="muted" style="margin-top:4px">Univers : ${esc((ix.univers.get(s.univers_id) || {}).nom || "—")} · Propriétaire : ${esc((ix.personnes.get(s.personne_id) || {}).nom || "personne")}
+        · Rangée : ${esc(this._locLabel(ix.locations.get(s.emplacement_id)) || "non rangée")}</div>
       ${s.notes ? `<div class="muted" style="margin-top:6px;white-space:pre-wrap">${esc(s.notes)}</div>` : ""}
     </div>`;
     if (!eds.length) return head + `<div class="empty">Aucune édition. ${admin ? `<button class="b" data-a="addEdition">+ Édition</button>` : ""}</div>`;
     return head + eds.map((e) => this._vEdition(ix, s, e)).join("");
+  }
+
+  _allEditionOptions(selected) {
+    // Toutes les éditions, groupées par série : permet de déplacer un tome vers une autre série.
+    const ix = this._idx();
+    return [...ix.series.values()].sort((a, b) => norm(a.nom).localeCompare(norm(b.nom))).map((s) => {
+      const eds = ix.edBySerie.get(s.id) || [];
+      if (!eds.length) return "";
+      return `<optgroup label="${esc(s.nom)}">${eds.map((e) => `<option value="${e.id}" ${e.id === selected ? "selected" : ""}>${esc(s.nom)} – ${esc(e.nom)}</option>`).join("")}</optgroup>`;
+    }).join("");
   }
 
   _bdtLink(ix, s, eds) {
@@ -617,18 +628,19 @@ class BibliothequePanel extends HTMLElement {
     const persVisible = pers && pers.closest("label").style.display !== "none";
     f.querySelectorAll("[data-pnew]").forEach((el) => (el.style.display = persVisible && pers.value === "__new__" ? "" : "none"));
     const loc = f.emplacement_id;
-    f.querySelectorAll("[data-lnew]").forEach((el) => (el.style.display = loc && loc.value === "__new__" ? "" : "none"));
+    const locVisible = loc && loc.closest("label").style.display !== "none";
+    f.querySelectorAll("[data-lnew]").forEach((el) => (el.style.display = locVisible && loc.value === "__new__" ? "" : "none"));
   }
 
   async _createNew(f) {
     // Crée la personne / l'emplacement saisis sur place ; renvoie leurs id.
     const out = {};
-    if (f.personne_id && f.personne_id.value === "__new__") {
+    if (f.personne_id && f.personne_id.value === "__new__" && f.personne_id.closest("label").style.display !== "none") {
       const nom = String(f.personne_new.value || "").trim();
       if (!nom) { this._toast("Indique le prénom de la nouvelle personne"); throw new Error("prenom"); }
       out.personne_id = (await this._write({ type: "bibliotheque/save", kind: "personne", item: { nom } })).id;
     }
-    if (f.emplacement_id && f.emplacement_id.value === "__new__") {
+    if (f.emplacement_id && f.emplacement_id.value === "__new__" && f.emplacement_id.closest("label").style.display !== "none") {
       const piece = String(f.loc_piece.value || "").trim(), etagere = String(f.loc_etagere.value || "").trim();
       if (!piece && !etagere) { this._toast("Indique la pièce ou l'étagère du nouvel emplacement"); throw new Error("emplacement"); }
       out.emplacement_id = (await this._write({ type: "bibliotheque/save", kind: "emplacement", item: { piece, etagere } })).id;
@@ -688,7 +700,7 @@ class BibliothequePanel extends HTMLElement {
       <label>Auteurs<input name="auteurs" value="${esc(c.auteurs || "")}"></label>
       <label>ISBN<input name="isbn" inputmode="numeric" value="${esc(c.isbn || "")}"></label>
       <label>Année<input name="annee" value="${esc(c.annee || "")}"></label>
-      <label>Emplacement<select name="emplacement_id" data-r="new">${this._locOptions(c.emplacement_id || this._lastLoc || "")}</select></label>
+      <label data-new="serie">Emplacement de la série<select name="emplacement_id" data-r="new">${this._locOptions(c.emplacement_id || this._lastLoc || "")}</select></label>
       ${this._newLocFields()}
       <label class="full">Couverture (adresse de l'image)<input name="couverture" value="${esc(c.couverture || "")}"></label>
       <label class="chk full"><input type="radio" name="statut" value="possede" ${c.statut !== "envie" ? "checked" : ""}> Je l'ai
@@ -753,6 +765,8 @@ class BibliothequePanel extends HTMLElement {
         ${this._newPersField()}
         <label>Univers<select name="univers_id">${this._uniOptions(s.univers_id, false)}</select></label>
         <label>Auteurs<input name="auteurs" value="${esc(s.auteurs || "")}"></label>
+        <label>Emplacement (tous les tomes)<select name="emplacement_id" data-r="new">${this._locOptions(s.emplacement_id)}</select></label>
+        ${this._newLocFields()}
         <label class="full">Lien Bédéthèque (facultatif)<input name="lien" value="${esc(s.lien || "")}" placeholder="https://www.bedetheque.com/serie-…html"></label>
         <label class="full">Notes<textarea name="notes" rows="3">${esc(s.notes || "")}</textarea></label>
         <div class="acts" style="grid-column:1/-1"><button class="b" type="button" data-a="close">Annuler</button><button class="b p" type="submit">Enregistrer</button></div>
@@ -785,14 +799,13 @@ class BibliothequePanel extends HTMLElement {
           <div style="margin-top:6px"><span class="badge ${v.statut === "possede" ? "ok" : "m"}">${STATUTS[v.statut]}</span></div></div>
       </div>
       <form data-f="tome" class="fg">
-        <label>Édition<select name="edition_id" ${ro}>${eds.map((x) => `<option value="${x.id}" ${x.id === v.edition_id ? "selected" : ""}>${esc(x.nom)}</option>`).join("")}</select></label>
+        <label>Série / édition<select name="edition_id" ${ro}>${this._allEditionOptions(v.edition_id)}</select></label>
         <label>Numéro<input name="numero" value="${esc(v.numero || "")}" ${ro}></label>
         <label class="full">Titre<input name="titre" value="${esc(v.titre || "")}" ${ro}></label>
         <label>Auteurs<input name="auteurs" value="${esc(v.auteurs || "")}" ${ro}></label>
         <label>ISBN<input name="isbn" value="${esc(v.isbn || "")}" ${ro}></label>
         <label>Année<input name="annee" value="${esc(v.annee || "")}" ${ro}></label>
-        <label>Emplacement<select name="emplacement_id" data-r="new" ${ro}>${this._locOptions(v.emplacement_id)}</select></label>
-        ${this._newLocFields()}
+        <label>Rangement<input value="${esc(this._locLabel(ix.locations.get(v.emplacement_id)) || "— (choisi sur la série)")}" disabled></label>
         <label>Statut<select name="statut" ${ro}>${Object.entries(STATUTS).map(([k, l]) => `<option value="${k}" ${k === v.statut ? "selected" : ""}>${l}</option>`).join("")}</select></label>
         <label class="full">Couverture (adresse de l'image, vide = recherche automatique)<input name="couverture" value="${esc(v.couverture || "")}" ${ro}></label>
         ${admin ? `<div style="grid-column:1/-1" class="row">
@@ -1015,7 +1028,8 @@ class BibliothequePanel extends HTMLElement {
       if (kind === "serie") {
         const nw = await this._createNew(f);
         const item = { ...(this._dialog.item || {}), nom: val("nom"), type: val("type"), auteurs: val("auteurs"), notes: val("notes"),
-          personne_id: nw.personne_id || val("personne_id") || null, univers_id: val("univers_id") || null, lien: val("lien") };
+          personne_id: nw.personne_id || val("personne_id") || null, univers_id: val("univers_id") || null, lien: val("lien"),
+          emplacement_id: nw.emplacement_id || val("emplacement_id") || null };
         await this._write({ type: "bibliotheque/save", kind: "serie", item }, "Série enregistrée");
         this._closeDialog();
         return;
@@ -1030,7 +1044,7 @@ class BibliothequePanel extends HTMLElement {
         const nw = await this._createNew(f);
         const v = this._dialog.item;
         const item = { ...v, edition_id: val("edition_id"), numero: val("numero"), titre: val("titre"), auteurs: val("auteurs"), isbn: val("isbn") || null,
-          annee: val("annee"), emplacement_id: nw.emplacement_id || val("emplacement_id") || null, statut: val("statut"), couverture: val("couverture"), notes: val("notes") };
+          annee: val("annee"), emplacement_id: nw.emplacement_id || v.emplacement_id || null, statut: val("statut"), couverture: val("couverture"), notes: val("notes") };
         await this._write({ type: "bibliotheque/save", kind: "tome", item }, "Tome enregistré");
         this._closeDialog();
         return;

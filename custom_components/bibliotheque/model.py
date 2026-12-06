@@ -83,6 +83,28 @@ class Library:
             serie.setdefault("personne_id", None)
             if not serie.get("univers_id") or not self._find("univers", serie["univers_id"]):
                 serie["univers_id"] = self._univers_for(serie["nom"])["id"]
+            if "emplacement_id" not in serie:
+                # Emplacement le plus fréquent parmi ses tomes (versions < 0.5).
+                counts: dict[str, int] = {}
+                for vol in self._volumes_of_series(serie["id"]):
+                    if vol.get("emplacement_id"):
+                        counts[vol["emplacement_id"]] = counts.get(vol["emplacement_id"], 0) + 1
+                serie["emplacement_id"] = max(counts, key=counts.get) if counts else None
+                self._spread_location(serie)
+
+    def _volumes_of_series(self, serie_id: str) -> list[dict]:
+        ids = {e["id"] for e in self.data["editions"] if e["serie_id"] == serie_id}
+        return [v for v in self.data["volumes"] if v["edition_id"] in ids]
+
+    def _spread_location(self, serie: dict) -> None:
+        """Tous les tomes d'une série sont rangés au même endroit qu'elle."""
+        if serie.get("emplacement_id"):
+            for vol in self._volumes_of_series(serie["id"]):
+                vol["emplacement_id"] = serie["emplacement_id"]
+
+    def serie_of_edition(self, edition_id: str) -> dict | None:
+        edition = self._find("editions", edition_id) or {}
+        return self._find("series", edition.get("serie_id"))
 
     def _univers_for(self, nom: str) -> dict:
         """Univers de ce nom, créé s'il n'existe pas."""
@@ -174,14 +196,24 @@ class Library:
             "auteurs": _text(payload.get("auteurs"), 500),
             "notes": _text(payload.get("notes"), 2000),
             "lien": _url(payload["lien"]) if "lien" in payload else (existing or {}).get("lien", ""),
+            "emplacement_id": self._location_field(payload, existing),
         }
         if payload.get("id"):
             serie = self.series(payload["id"])
             serie.update(fields)
+            self._spread_location(serie)
             return serie
         serie = {"id": _new_id(), **fields, "ajoute_le": _now()}
         self.data["series"].append(serie)
         return serie
+
+    def _location_field(self, payload: dict, existing: dict | None) -> str | None:
+        if "emplacement_id" not in payload:
+            return (existing or {}).get("emplacement_id")
+        location_id = payload.get("emplacement_id") or None
+        if location_id:
+            self.location(location_id)
+        return location_id
 
     def delete_series(self, serie_id: str) -> None:
         self.series(serie_id)
@@ -250,6 +282,10 @@ class Library:
         if raw_isbn and not isbn:
             raise BibliothequeError("invalide", f"ISBN invalide : {raw_isbn}")
         location_id = payload.get("emplacement_id") or None
+        target_edition = payload.get("edition_id") or (self._find("volumes", payload.get("id")) or {}).get("edition_id")
+        serie = self.serie_of_edition(target_edition) if target_edition else None
+        if serie and serie.get("emplacement_id"):
+            location_id = serie["emplacement_id"]  # rangé avec sa série
         if location_id:
             self.location(location_id)
         fields = {
@@ -376,6 +412,9 @@ class Library:
         for vol in self.data["volumes"]:
             if vol.get("emplacement_id") == location_id:
                 vol["emplacement_id"] = None
+        for serie in self.data["series"]:
+            if serie.get("emplacement_id") == location_id:
+                serie["emplacement_id"] = None
         self.data["locations"] = [x for x in self.data["locations"] if x["id"] != location_id]
 
     # ------------------------------------------------------------ ajout guidé
@@ -401,8 +440,12 @@ class Library:
                         "personne_id": payload.get("personne_id"),
                         "univers_id": payload.get("univers_id"),
                         "univers_nom": payload.get("univers_nom"),
+                        "emplacement_id": payload.get("emplacement_id"),
                     }
                 )
+        if not serie.get("emplacement_id") and payload.get("emplacement_id"):
+            serie["emplacement_id"] = self.location(payload["emplacement_id"])["id"]
+            self._spread_location(serie)
         edition_id = payload.get("edition_id")
         if edition_id:
             edition = self.edition(edition_id)

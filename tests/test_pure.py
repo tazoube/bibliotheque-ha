@@ -199,6 +199,34 @@ class HierarchyTests(unittest.TestCase):
         self.assertEqual(lib.univers(lib.data["series"][0]["univers_id"])["nom"], "Naruto")
 
 
+class LocationTests(unittest.TestCase):
+    def test_location_follows_series(self):
+        lib = model.Library()
+        loc = lib.save_location({"piece": "Chambre Marvel", "etagere": "Mes petits"})
+        loc2 = lib.save_location({"piece": "Salon"})
+        res = lib.add_book({"serie_nom": "Mes p'tits", "titre": "Le camping", "emplacement_id": loc["id"]})
+        serie = res["serie"]
+        self.assertEqual(serie["emplacement_id"], loc["id"])
+        # Un tome ajouté ensuite suit la série, même avec un autre emplacement demandé
+        v2 = lib.add_book({"serie_id": serie["id"], "titre": "La patience", "emplacement_id": loc2["id"]})["volume"]
+        self.assertEqual(v2["emplacement_id"], loc["id"])
+        # Changer l'emplacement de la série déplace tous ses tomes
+        lib.save_series({**serie, "emplacement_id": loc2["id"]})
+        self.assertTrue(all(v["emplacement_id"] == loc2["id"] for v in lib.data["volumes"]))
+        lib.delete_location(loc2["id"])
+        self.assertIsNone(serie["emplacement_id"])
+
+    def test_migration_location(self):
+        old = {"series": [{"id": "a", "nom": "X", "type": "bd", "univers_id": None}],
+               "editions": [{"id": "e", "serie_id": "a", "nom": "Originale"}],
+               "volumes": [{"id": "v1", "edition_id": "e", "emplacement_id": "L"},
+                           {"id": "v2", "edition_id": "e", "emplacement_id": None}],
+               "locations": [{"id": "L", "piece": "Salon", "etagere": ""}]}
+        lib = model.Library(old)
+        self.assertEqual(lib.series("a")["emplacement_id"], "L")
+        self.assertEqual(lib.volume("v2")["emplacement_id"], "L")
+
+
 class BnfTests(unittest.TestCase):
     def test_parse(self):
         res = lookup.parse_bnf_response(BNF_XML)

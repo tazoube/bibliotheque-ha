@@ -7,7 +7,7 @@ Intégration Home Assistant pour gérer une collection de livres papier, en part
 - **Ajout par ISBN.** Tu tapes l'ISBN, ou tu scannes le code-barres avec l'application Home Assistant du téléphone. Le livre est cherché d'abord à la **BnF**, puis sur **Open Library** si la BnF ne le trouve pas.
 - **Ajout manuel.** Tu cherches avec quelques mots du titre, de la série ou de l'auteur. Les fautes et les mots manquants ou en trop sont tolérés. Tu peux aussi tout saisir à la main.
 - **Classement.** Personne (à qui appartient la série) → type (BD, manga…) → univers (ex. Dragon Ball regroupe Dragon Ball, DBZ et DBS) → série. Chaque série a un univers : par défaut, c'est le nom de la série.
-- **Emplacements (facultatifs).** Chaque livre peut être rangé dans une pièce et sur une étagère.
+- **Emplacements (facultatifs).** Chaque série est rangée dans une pièce et sur une étagère, et tous ses tomes suivent. Un tome peut être déplacé vers une autre série depuis sa fiche.
 - **Envies.** Une liste de tomes à acheter, qui est aussi une liste de tâches HA (`todo.bibliotheque_envies`). Quand tu coches un tome, il passe dans la collection.
 - Les données restent dans Home Assistant (`.storage/bibliotheque`). Il n'y a pas de compte à créer.
 
