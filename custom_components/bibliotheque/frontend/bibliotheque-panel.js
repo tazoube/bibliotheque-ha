@@ -94,6 +94,7 @@ button.b:disabled{opacity:.5;cursor:default}
 .acts{display:flex;gap:8px;justify-content:flex-end;margin-top:16px;flex-wrap:wrap}
 .toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:#323232;color:#fff;padding:10px 16px;border-radius:8px;z-index:20;font-size:14px;max-width:90vw}
 .uni{margin-bottom:18px}.uh{font-size:16px;font-weight:500;margin:4px 0 10px}
+.typ{margin-bottom:10px}.th{font-size:20px;font-weight:500;margin:6px 0 10px;padding-bottom:6px;border-bottom:1px solid var(--divider-color)}
 .stats{display:flex;gap:18px;flex-wrap:wrap;margin-bottom:14px}
 .stats div{font-size:13px;color:var(--secondary-text-color)}
 .stats b{display:block;font-size:22px;color:var(--primary-text-color);font-weight:500}
@@ -294,19 +295,27 @@ class BibliothequePanel extends HTMLElement {
       box.innerHTML = `<div class="empty">${ix.series.size ? "Aucune série ne correspond." : "La bibliothèque est vide. Commence par « Ajouter »."}</div>`;
       return;
     }
-    // Regroupement par univers (dans l'ordre de pertinence en recherche, alphabétique sinon).
+    // Une section par type (BD, Manga…), puis dans chaque type :
+    // les séries seules dans leur univers côte à côte, puis les univers à plusieurs séries.
+    const sorted = !(this._filter.q && this._localHits);
+    const sections = Object.keys(TYPES).map((t) => {
+      const ss = list.filter((s) => (TYPES[s.type] ? s.type : "autre") === t);
+      if (!ss.length) return "";
+      const n = ss.length;
+      return `<section class="typ"><h2 class="th">${TYPES[t]} <span class="muted">${n} série${n > 1 ? "s" : ""}</span></h2>${this._byUnivers(ix, ss, sorted)}</section>`;
+    });
+    box.innerHTML = sections.join("");
+  }
+
+  _byUnivers(ix, list, sorted) {
     const groups = new Map();
     list.forEach((s) => {
       const key = s.univers_id || "";
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(s);
     });
-    let keys = [...groups.keys()];
-    if (!(this._filter.q && this._localHits)) {
-      keys.sort((a, b) => norm((ix.univers.get(a) || {}).nom).localeCompare(norm((ix.univers.get(b) || {}).nom)));
-    }
-    // D'abord toutes les séries seules dans leur univers, côte à côte ;
-    // puis chaque univers à plusieurs séries, avec son titre.
+    const keys = [...groups.keys()];
+    if (sorted) keys.sort((a, b) => norm((ix.univers.get(a) || {}).nom).localeCompare(norm((ix.univers.get(b) || {}).nom)));
     const singles = [];
     const blocks = [];
     keys.forEach((k) => {
@@ -315,7 +324,7 @@ class BibliothequePanel extends HTMLElement {
       if (ss.length === 1) singles.push(ss[0]);
       else blocks.push(`<div class="uni"><h3 class="uh">${esc(u ? u.nom : "Sans univers")} <span class="muted">${ss.length} séries</span></h3>${this._cards(ix, ss)}</div>`);
     });
-    box.innerHTML = (singles.length ? `<div class="uni">${this._cards(ix, singles)}</div>` : "") + blocks.join("");
+    return (singles.length ? `<div class="uni">${this._cards(ix, singles)}</div>` : "") + blocks.join("");
   }
 
   _cards(ix, list) {
