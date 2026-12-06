@@ -79,6 +79,10 @@ class ModelTests(unittest.TestCase):
         self.edition["tomes_parus"] = 6
         self.assertEqual(self.lib.missing()[self.edition["id"]], [2, 3, 5, 6])
 
+    def test_no_missing_for_collection_numbers(self):
+        res = self.lib.add_book({"serie_nom": "Folio junior", "numero": "1960"})
+        self.assertEqual(self.lib.missing()[res["edition"]["id"]], [])
+
     def test_integrale_covers_tomes(self):
         self.edition["tomes_parus"] = 6
         res = self.lib.add_book(

@@ -438,6 +438,7 @@ class BibliothequePanel extends HTMLElement {
         ${admin ? `<button class="b s" data-a="addTome" data-ed="${e.id}">+ Tome</button><button class="b s" data-a="editEdition" data-id="${e.id}">Modifier</button><button class="b s d" data-a="delEdition" data-id="${e.id}">Supprimer</button>` : ""}
       </div>
       ${tiles.length ? `<div class="tiles">${tiles.join("")}</div>` : `<div class="muted" style="margin-top:8px">Aucun tome.</div>`}
+      ${others.length && e.tomes_parus ? `<div class="warn">${others.length} tome${others.length > 1 ? "s" : ""} sans numéro (à la fin de la grille) : touche-les et indique leur numéro pour qu'ils comptent dans les ${e.tomes_parus} tomes.</div>` : ""}
       ${!e.tomes_parus ? `<div class="muted" style="margin-top:8px">Indique le nombre de tomes parus (Modifier) pour voir tous les manquants.</div>` : ""}
     </div>`;
   }

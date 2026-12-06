@@ -507,7 +507,11 @@ class Library:
         result: dict[str, list[int]] = {}
         for edition in self.data["editions"]:
             have = owned.get(edition["id"], set())
-            top = edition.get("tomes_parus") or (max(have) if have else 0)
+            top = edition.get("tomes_parus") or 0
+            if not top and have and max(have) <= 100:
+                # Sans nombre de tomes parus : les trous jusqu'au plus grand numéro,
+                # sauf pour les numéros de collection (Folio junior n° 1960…).
+                top = max(have)
             result[edition["id"]] = [n for n in range(1, top + 1) if n not in have]
         return result
 
