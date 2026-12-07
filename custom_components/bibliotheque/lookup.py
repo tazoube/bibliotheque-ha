@@ -517,8 +517,8 @@ def pick_tome_candidates(
 ) -> list[dict]:
     """Garde les résultats qui sont bien le tome `numero` de la série.
 
-    Écarte les intégrales et coffrets ; trie : même éditeur d'abord, puis le
-    plus ancien tirage, puis BnF > Google > Open Library.
+    Écarte les intégrales et coffrets ; trie : même éditeur, avec ISBN, avec
+    titre, le plus ancien tirage, puis BnF > Google > Open Library.
     """
     wanted = tokens(serie_nom)
     out = []
@@ -538,7 +538,8 @@ def pick_tome_candidates(
         same = bool(ed) and ed in normalize(c.get("editeur") or "")
         has_title = bool(c.get("titre"))
         year = int(c["annee"]) if str(c.get("annee") or "").isdigit() else 9999
-        return (not same, not has_title, year, order.get(c.get("source"), 3))
+        has_isbn = bool(c.get("isbn"))  # sans ISBN, pas de couverture possible
+        return (not same, not has_isbn, not has_title, year, order.get(c.get("source"), 3))
 
     out.sort(key=key)
     return out
