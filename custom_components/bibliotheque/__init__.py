@@ -69,7 +69,7 @@ def _needs_cover(volume: dict) -> bool:
         return False
     url = volume.get("couverture") or ""
     if not url:
-        return bool(volume.get("isbn"))
+        return bool(volume.get("isbn") or volume.get("isbn_ref"))
     return covers.is_auto_url(url)
 
 
@@ -111,7 +111,7 @@ class BibliothequeRuntime:
         for _ in range(3):  # une image générique refusée relance une fois les sources
             found = await covers.find_cover(
                 session,
-                volume.get("isbn"),
+                volume.get("isbn") or volume.get("isbn_ref"),
                 covers.ark_from_url(volume.get("couverture")),
                 rejected=set(self.library.data["couvertures_rejetees"]),
             )
@@ -122,7 +122,8 @@ class BibliothequeRuntime:
                 # Même image que pour un AUTRE livre : c'est une couverture générique.
                 twins = [
                     v for v in self.library.data["volumes"]
-                    if v.get("couverture_sha1") == found["sha1"] and v.get("isbn") != current.get("isbn")
+                    if v.get("couverture_sha1") == found["sha1"]
+                    and (v.get("isbn") or v.get("isbn_ref")) != (current.get("isbn") or current.get("isbn_ref"))
                 ]
                 if twins:
                     self._reject_hash(found["sha1"])
@@ -146,8 +147,8 @@ class BibliothequeRuntime:
         Si rien n'est trouvé, l'image actuelle (photo, fichier choisi) est conservée.
         """
         volume = self.library.volume(volume_id)
-        if not volume.get("isbn"):
-            raise BibliothequeError("invalide", "Ce tome n'a pas d'ISBN : la recherche en ligne est impossible")
+        if not (volume.get("isbn") or volume.get("isbn_ref")):
+            raise BibliothequeError("invalide", "Ce tome n'a pas d'ISBN : utilise « Compléter depuis internet »")
         return await self._cover_one(volume, keep_existing=True)
 
     async def list_cover_files(self) -> list[dict]:
@@ -212,6 +213,46 @@ class BibliothequeRuntime:
         volume["couverture_cherchee"] = True
         self.changed()
         return volume["couverture"]
+
+    async def tome_candidates(self, volume_id: str) -> dict:
+        """Tirages trouvés en ligne pour un tome (série + numéro)."""
+        from .textutil import numero_int
+
+        volume = self.library.volume(volume_id)
+        num = numero_int(volume.get("numero"))
+        if num is None:
+            raise BibliothequeError("invalide", "Ce tome n'a pas de numéro : impossible de le chercher")
+        edition = self.library.edition(volume["edition_id"])
+        serie = self.library.series(edition["serie_id"])
+        return await lookup.tome_candidates(
+            async_get_clientsession(self.hass), serie["nom"], num, edition.get("editeur"), google_key(self.hass)
+        )
+
+    async def complete_series(self, serie_id: str) -> dict:
+        """Complète tous les tomes vides d'une série avec le 1er tirage trouvé (sans ISBN)."""
+        from .textutil import numero_int
+
+        done, missing, errors = [], [], []
+        for volume in list(self.library.empty_volumes_of_series(serie_id)):
+            if done or missing:
+                await asyncio.sleep(1)  # ménage la BnF
+            edition = self.library.edition(volume["edition_id"])
+            serie = self.library.series(edition["serie_id"])
+            num = numero_int(volume.get("numero"))
+            found = await lookup.tome_candidates(
+                async_get_clientsession(self.hass), serie["nom"], num, edition.get("editeur"), google_key(self.hass)
+            )
+            errors.extend(e for e in found["erreurs"] if e not in errors)
+            if self.library._find("volumes", volume["id"]) is None:
+                continue
+            if found["resultats"]:
+                self.library.fill_volume(volume["id"], found["resultats"][0], with_isbn=False)
+                done.append(volume.get("numero"))
+            else:
+                missing.append(volume.get("numero"))
+        if done:
+            self.changed()
+        return {"completes": done, "introuvables": missing, "erreurs": errors}
 
     def retry_cover(self, volume_id: str) -> None:
         volume = self.library.volume(volume_id)

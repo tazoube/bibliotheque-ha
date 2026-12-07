@@ -253,3 +253,55 @@ class BnfTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CompleteTests(unittest.TestCase):
+    RESULTS = [
+        {"source": "google", "serie": "Les Forêts d'Opale", "numero": "3", "titre": "La cicatrice verte",
+         "editeur": "Soleil", "annee": "2003", "isbn": "9782302029002", "auteurs": "Christophe Arleston"},
+        {"source": "bnf", "serie": "Les forêts d'Opale", "numero": "3", "titre": "La cicatrice verte",
+         "editeur": "Soleil", "annee": "2005", "isbn": "9782845659926", "auteurs": "Christophe Arleston, Philippe Pellet"},
+        {"source": "bnf", "serie": "Les forêts d'Opale", "numero": "3", "titre": "intégrale",
+         "editeur": "Soleil", "annee": "2015", "isbn": "9782302048836"},
+        {"source": "google", "serie": "Coffret Les Forêts d'Opale", "numero": "3", "titre": "Tome 1 ; Tome 2"},
+        {"source": "bnf", "serie": "Les chroniques d'Atlantide", "numero": "3", "titre": "La rage"},
+        {"source": "google", "serie": "Les Forêts d'Opale", "numero": "8", "titre": "Les Hordes"},
+    ]
+
+    def test_title_clean(self):
+        self.assertEqual(lookup._candidate(titre="- La cicatrice verte")["titre"], "La cicatrice verte")
+
+    def test_pick(self):
+        picked = lookup.pick_tome_candidates(self.RESULTS, "Les forêts d'Opale", 3, "Soleil")
+        self.assertEqual([c["isbn"] for c in picked], ["9782302029002", "9782845659926"])
+
+    def _lib(self):
+        lib = model.Library(None)
+        out = lib.add_book({"serie_nom": "Les forêts d'Opale", "type": "bd", "editeur": "Soleil", "numero": "9",
+                            "isbn": "9782302048577", "titre": "Un flot de lumière"})
+        empty = lib.save_volume({"edition_id": out["edition"]["id"], "numero": "3"})
+        return lib, out, empty
+
+    def test_fill_without_isbn_then_scan(self):
+        lib, out, empty = self._lib()
+        self.assertEqual([v["id"] for v in lib.empty_volumes_of_series(out["serie"]["id"])], [empty["id"]])
+        lib.fill_volume(empty["id"], self.RESULTS[1], with_isbn=False)
+        self.assertEqual(empty["titre"], "La cicatrice verte")
+        self.assertIsNone(empty["isbn"])
+        self.assertEqual(empty["isbn_ref"], "9782845659926")
+        # Scan du vrai livre : le tome existant est complété, pas de doublon
+        res = lib.add_book({"serie_id": out["serie"]["id"], "numero": "3", "isbn": "9782302029002",
+                            "titre": "autre titre"})
+        self.assertTrue(res.get("complete"))
+        self.assertEqual(res["volume"]["id"], empty["id"])
+        self.assertEqual(empty["isbn"], "9782302029002")
+        self.assertEqual(empty["titre"], "La cicatrice verte")
+        self.assertNotIn("isbn_ref", empty)
+        self.assertEqual(len(lib.data["volumes"]), 2)
+
+    def test_fill_with_isbn_duplicate(self):
+        lib, out, empty = self._lib()
+        with self.assertRaises(model.BibliothequeError):
+            lib.fill_volume(empty["id"], {"isbn": "9782302048577"}, with_isbn=True)
+        lib.fill_volume(empty["id"], self.RESULTS[0], with_isbn=True)
+        self.assertEqual(empty["isbn"], "9782302029002")

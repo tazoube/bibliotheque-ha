@@ -46,6 +46,9 @@ def async_register_websocket(hass: HomeAssistant) -> None:
         ws_cover_upload,
         ws_cover_files,
         ws_cover_use_file,
+        ws_tome_candidates,
+        ws_tome_fill,
+        ws_complete_serie,
     ):
         websocket_api.async_register_command(hass, handler)
 
@@ -293,3 +296,60 @@ async def ws_cover_upload(hass, connection, msg) -> None:
         connection.send_error(msg["id"], err.code, err.message)
         return
     connection.send_result(msg["id"], {"couverture": url})
+
+
+# ---------------------------------------------------------------- compléter
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/tome_candidates", vol.Required("item_id"): str}
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_tome_candidates(hass, connection, msg) -> None:
+    """Tirages trouvés en ligne pour un tome (série + numéro)."""
+    try:
+        result = await _runtime(hass).tome_candidates(msg["item_id"])
+    except BibliothequeError as err:
+        connection.send_error(msg["id"], err.code, err.message)
+        return
+    connection.send_result(msg["id"], result)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/tome_fill",
+        vol.Required("item_id"): str,
+        vol.Required("candidat"): {
+            vol.Optional("titre"): vol.Any(str, None),
+            vol.Optional("annee"): vol.Any(str, None),
+            vol.Optional("auteurs"): vol.Any(str, None),
+            vol.Optional("editeur"): vol.Any(str, None),
+            vol.Optional("isbn"): vol.Any(str, None),
+        },
+        vol.Optional("avec_isbn", default=True): bool,
+    }
+)
+@websocket_api.require_admin
+@callback
+def ws_tome_fill(hass, connection, msg) -> None:
+    """Remplit les champs vides d'un tome avec le tirage choisi."""
+    _run_write(
+        hass, connection, msg,
+        lambda lib: lib.fill_volume(msg["item_id"], msg["candidat"], msg["avec_isbn"]),
+    )
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/complete_serie", vol.Required("item_id"): str}
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_complete_serie(hass, connection, msg) -> None:
+    """Complète tous les tomes vides d'une série (sans poser d'ISBN)."""
+    try:
+        result = await _runtime(hass).complete_series(msg["item_id"])
+    except BibliothequeError as err:
+        connection.send_error(msg["id"], err.code, err.message)
+        return
+    connection.send_result(msg["id"], result)

@@ -20,6 +20,7 @@ from .const import USER_AGENT
 from .textutil import (
     clean,
     extract_number,
+    numero_int,
     isbn13_to_10,
     match_score,
     normalize,
@@ -59,6 +60,8 @@ def _candidate(**kwargs: Any) -> dict[str, Any]:
         "ref": "",
     }
     base.update({k: v for k, v in kwargs.items() if v not in (None, "")})
+    # Google renvoie parfois « - La cicatrice verte » : on retire la ponctuation de tête.
+    base["titre"] = re.sub(r"^[\s\-–—:,.;/]+", "", base["titre"] or "")
     return base
 
 
@@ -504,3 +507,53 @@ async def search(
         ranked.append(cand)
     ranked.sort(key=lambda c: c["score"], reverse=True)
     return {"isbn": None, "resultats": ranked[:limit], "erreurs": errors}
+
+
+_NOT_A_TOME = re.compile(r"int[ée]grale|coffret|pack|tomes? \d+ (?:[àa]|et) \d+", re.I)
+
+
+def pick_tome_candidates(
+    results: list[dict], serie_nom: str, numero: int, editeur: str | None = None
+) -> list[dict]:
+    """Garde les résultats qui sont bien le tome `numero` de la série.
+
+    Écarte les intégrales et coffrets ; trie : même éditeur d'abord, puis le
+    plus ancien tirage, puis BnF > Google > Open Library.
+    """
+    wanted = tokens(serie_nom)
+    out = []
+    for cand in results:
+        if numero_int(cand.get("numero")) != numero:
+            continue
+        label = " ".join(str(cand.get(k) or "") for k in ("serie", "titre"))
+        if _NOT_A_TOME.search(label):
+            continue
+        if match_score(wanted, str(cand.get("serie") or "")) < 0.8:
+            continue
+        out.append(cand)
+    ed = normalize(editeur or "")
+    order = {"bnf": 0, "google": 1, "openlibrary": 2}
+
+    def key(c: dict):
+        same = bool(ed) and ed in normalize(c.get("editeur") or "")
+        has_title = bool(c.get("titre"))
+        year = int(c["annee"]) if str(c.get("annee") or "").isdigit() else 9999
+        return (not same, not has_title, year, order.get(c.get("source"), 3))
+
+    out.sort(key=key)
+    return out
+
+
+async def tome_candidates(
+    session: aiohttp.ClientSession,
+    serie_nom: str,
+    numero: int,
+    editeur: str | None = None,
+    google_key: str | None = None,
+) -> dict[str, Any]:
+    """Cherche en ligne les tirages du tome `numero` d'une série."""
+    found = await search(session, f"{serie_nom} {numero}", limit=60, google_key=google_key)
+    return {
+        "resultats": pick_tome_candidates(found["resultats"], serie_nom, numero, editeur),
+        "erreurs": found["erreurs"],
+    }

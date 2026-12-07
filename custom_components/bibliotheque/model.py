@@ -476,8 +476,73 @@ class Library:
             )
         }
         volume_payload["edition_id"] = edition["id"]
+        placeholder = None if payload.get("forcer") else self._placeholder_for(edition["id"], volume_payload)
+        if placeholder is not None:
+            # Le tome existait déjà sans ISBN (« Je l'ai », complété en ligne) : on le complète.
+            merged = {**placeholder}
+            for key, value in volume_payload.items():
+                if key in ("statut", "isbn") or (value not in (None, "") and not placeholder.get(key)):
+                    merged[key] = value
+            merged["statut"] = volume_payload.get("statut") or STATUT_POSSEDE
+            merged.pop("isbn_ref", None)
+            placeholder.pop("isbn_ref", None)
+            volume = self.save_volume(merged)
+            return {"serie": serie, "edition": edition, "volume": volume, "complete": True}
         volume = self.save_volume(volume_payload, allow_duplicate=bool(payload.get("forcer")))
         return {"serie": serie, "edition": edition, "volume": volume}
+
+    def _placeholder_for(self, edition_id: str, payload: dict) -> dict | None:
+        """Tome sans ISBN de même numéro dans l'édition, à compléter plutôt que dupliquer."""
+        if not payload.get("isbn"):
+            return None
+        num = numero_int(payload.get("numero"))
+        if num is None:
+            return None
+        return next(
+            (v for v in self.volumes_of(edition_id)
+             if not v.get("isbn") and numero_int(v.get("numero")) == num and not v.get("contient")),
+            None,
+        )
+
+    def empty_volumes_of_series(self, serie_id: str) -> list[dict]:
+        """Tomes numérotés sans titre ni ISBN (créés avec « Je l'ai » ou « Envie »)."""
+        self.series(serie_id)
+        ids = {e["id"] for e in self.editions_of(serie_id)}
+        return [
+            v for v in self.data["volumes"]
+            if v["edition_id"] in ids and not v.get("isbn") and not v.get("titre")
+            and not v.get("contient") and numero_int(v.get("numero")) is not None
+        ]
+
+    def fill_volume(self, volume_id: str, cand: dict, with_isbn: bool) -> dict:
+        """Remplit les champs VIDES d'un tome avec un résultat en ligne.
+
+        with_isbn=False : l'ISBN du résultat ne sert qu'à trouver la couverture
+        (isbn_ref) ; le vrai ISBN sera posé quand le livre sera scanné.
+        """
+        volume = self.volume(volume_id)
+        isbn = normalize_isbn(cand.get("isbn") or "") if cand.get("isbn") else None
+        if isbn and with_isbn and not volume.get("isbn"):
+            other = self.find_volume_by_isbn(isbn)
+            if other and other["id"] != volume["id"]:
+                raise BibliothequeError("doublon", "Un autre tome a déjà cet ISBN")
+        for key, size in (("titre", 300), ("annee", 10), ("auteurs", 500)):
+            value = _text(cand.get(key), size)
+            if value and not volume.get(key):
+                volume[key] = value
+        if isbn and not volume.get("isbn"):
+            if with_isbn:
+                volume["isbn"] = isbn
+                volume.pop("isbn_ref", None)
+            else:
+                volume["isbn_ref"] = isbn
+            if not volume.get("couverture"):
+                volume["couverture_cherchee"] = False
+                volume["couverture_sha1"] = None
+        edition = self.edition(volume["edition_id"])
+        if cand.get("editeur") and not edition.get("editeur"):
+            edition["editeur"] = _text(cand.get("editeur"), 200)
+        return volume
 
     # ------------------------------------------------------------ calculs
 

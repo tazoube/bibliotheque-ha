@@ -352,6 +352,7 @@ class BibliothequePanel extends HTMLElement {
       <div class="row"><button class="b s" data-a="tab" data-v="collection">← Collection</button><span class="sp"></span>
         <a class="b s" style="text-decoration:none" target="_blank" rel="noopener noreferrer"
           href="${esc(this._bdtLink(ix, s, eds))}">Voir sur Bédéthèque ↗</a>
+        ${admin && this._emptyCount(ix, eds) ? `<button class="b s" data-a="completeSerie" title="Cherche titre, auteurs, année et couverture des tomes vides">🔎 Compléter les tomes vides (${this._emptyCount(ix, eds)})</button>` : ""}
         ${admin ? `<button class="b s" data-a="editSerie">Modifier</button><button class="b s" data-a="addEdition">+ Édition</button><button class="b s d" data-a="delSerie">Supprimer</button>` : ""}</div>
       <h2 style="margin-top:10px">${esc(s.nom)}</h2>
       <div class="muted"><span class="badge">${TYPES[s.type] || s.type}</span>${esc(s.auteurs || "")}</div>
@@ -361,6 +362,12 @@ class BibliothequePanel extends HTMLElement {
     </div>`;
     if (!eds.length) return head + `<div class="empty">Aucune édition. ${admin ? `<button class="b" data-a="addEdition">+ Édition</button>` : ""}</div>`;
     return head + eds.map((e) => this._vEdition(ix, s, e)).join("");
+  }
+
+  _emptyCount(ix, eds) {
+    // Tomes numérotés sans titre ni ISBN (créés avec « Je l'ai » / « Envie »)
+    return eds.reduce((n, e) => n + (ix.volByEd.get(e.id) || []).filter(
+      (v) => !v.isbn && !v.titre && !v.contient && isInt(v.numero)).length, 0);
   }
 
   _allEditionOptions(selected) {
@@ -607,7 +614,8 @@ class BibliothequePanel extends HTMLElement {
       : d.kind === "missing" ? this._dlgMissing(d)
       : d.kind === "loc" ? this._dlgLoc(d)
       : d.kind === "msg" ? this._dlgMsg(d)
-      : d.kind === "pick" ? this._dlgPick(d) : "";
+      : d.kind === "pick" ? this._dlgPick(d)
+      : d.kind === "fill" ? this._dlgFill(d) : "";
     const ov = document.createElement("div");
     ov.className = "ov";
     ov.innerHTML = `<div class="dlg">${html}</div>`;
@@ -821,7 +829,8 @@ class BibliothequePanel extends HTMLElement {
         <label>Statut<select name="statut" ${ro}>${Object.entries(STATUTS).map(([k, l]) => `<option value="${k}" ${k === v.statut ? "selected" : ""}>${l}</option>`).join("")}</select></label>
         <label class="full">Couverture (adresse de l'image, vide = recherche automatique)<input name="couverture" value="${esc(v.couverture || "")}" ${ro}></label>
         ${admin ? `<div style="grid-column:1/-1" class="row">
-          ${v.isbn ? `<button class="b s" type="button" data-a="cover" data-id="${v.id}">Rechercher la couverture</button>` : ""}
+          ${isInt(v.numero) ? `<button class="b s" type="button" data-a="fill" data-id="${v.id}">🔎 Compléter depuis internet</button>` : ""}
+          ${v.isbn || v.isbn_ref ? `<button class="b s" type="button" data-a="cover" data-id="${v.id}">Rechercher la couverture</button>` : ""}
           <button class="b s" type="button" data-a="photoPick" data-id="${v.id}">📷 Photo</button>
           <button class="b s" type="button" data-a="pickFile" data-id="${v.id}">🗂 Image déjà dans HA</button>
           <input type="file" accept="image/*" capture="environment" data-photo="${v.id}" style="display:none">
@@ -874,6 +883,29 @@ class BibliothequePanel extends HTMLElement {
       <input id="pickq" class="grow" style="width:100%;margin-bottom:6px" placeholder="Filtrer par nom de fichier (ISBN…)" value="${esc(d.q)}">
       ${body}
       <div class="acts"><button class="b" data-a="close">Fermer</button></div>`;
+  }
+
+  _dlgFill(d) {
+    const ix = this._idx();
+    const v = ix.d.volumes.find((x) => x.id === d.volumeId) || {};
+    const srcs = { bnf: "BnF", google: "Google Books", openlibrary: "Open Library" };
+    let body;
+    if (!d.res && !d.error) body = `<div class="empty"><span class="spin"></span> Recherche en ligne…</div>`;
+    else if (d.error) body = `<div class="err">${esc(d.error)}</div>`;
+    else if (!d.res.resultats.length) {
+      body = `<div class="muted">Aucun tirage trouvé pour ce numéro.${d.res.erreurs.length ? " Sources indisponibles : " + esc(d.res.erreurs.join(" ; ")) : ""}</div>`;
+    } else {
+      body = `<div class="muted" style="margin-bottom:8px">Choisis le tirage qui correspond à ton livre (regarde l'ISBN au dos). Seuls les champs vides du tome seront remplis.</div>
+        ${d.res.erreurs.length ? `<div class="muted" style="margin-bottom:6px">Sources indisponibles : ${esc(d.res.erreurs.join(" ; "))}</div>` : ""}
+        <div class="list">${d.res.resultats.map((c, i) => `
+          <div class="it" data-a="fillPick" data-i="${i}" style="cursor:pointer">
+            <div class="thumb" style="width:44px;height:66px;flex:none">${c.couverture && c.source !== "bnf" ? `<img loading="lazy" src="${esc(c.couverture)}" alt="" onerror="this.remove()">` : ""}</div>
+            <div><b>${esc(c.titre || "(sans titre)")}</b>
+              <div class="muted">${esc([c.annee, c.editeur, c.isbn ? "ISBN " + c.isbn : "sans ISBN", srcs[c.source] || c.source].filter(Boolean).join(" · "))}</div></div>
+          </div>`).join("")}</div>`;
+    }
+    return `<h3>Compléter : ${esc(this._volLabel(ix, v))}</h3>${body}
+      <div class="acts"><button class="b" data-a="msgBack" data-id="${esc(d.volumeId)}">Retour au tome</button></div>`;
   }
 
   _dlgLoc(d) {
@@ -1040,6 +1072,40 @@ class BibliothequePanel extends HTMLElement {
               text: "Ni Google Books ni Open Library n'ont d'image pour cet ISBN. Tu peux prendre une photo (📷 Photo), choisir une image déjà dans HA (🗂) ou coller l'adresse d'une image.",
               back: id };
           }
+          this._renderDialog();
+          break;
+        }
+        case "fill": {
+          this._dialog = { kind: "fill", volumeId: id, res: null };
+          this._renderDialog();
+          try { this._dialog.res = await this._ws({ type: "bibliotheque/tome_candidates", item_id: id }); }
+          catch (e) { this._dialog.error = e.message || String(e); }
+          if (this._dialog?.kind === "fill" && this._dialog.volumeId === id) this._renderDialog();
+          break;
+        }
+        case "fillPick": {
+          const d = this._dialog;
+          const c = d.res.resultats[parseInt(el.dataset.i, 10)];
+          const candidat = {};
+          ["titre", "annee", "auteurs", "editeur", "isbn"].forEach((k) => { if (c[k]) candidat[k] = String(c[k]); });
+          let vol;
+          try { vol = await this._write({ type: "bibliotheque/tome_fill", item_id: d.volumeId, candidat, avec_isbn: true }, "Tome complété"); }
+          catch (e) { break; }
+          this._dialog = { kind: "tome", item: vol };
+          this._renderDialog();
+          break;
+        }
+        case "completeSerie": {
+          el.disabled = true;
+          el.textContent = "Recherche en cours…";
+          let res;
+          try { res = await this._write({ type: "bibliotheque/complete_serie", item_id: this._serieId }); }
+          catch (e) { el.disabled = false; el.textContent = "🔎 Compléter les tomes vides"; break; }
+          const parts = [];
+          if (res.completes.length) parts.push(`Tomes complétés : ${res.completes.join(", ")}. Les couvertures arrivent dans quelques secondes. L'ISBN n'est pas rempli : il sera ajouté quand tu scanneras le livre (ou via « Compléter depuis internet » dans le tome).`);
+          if (res.introuvables.length) parts.push(`Rien trouvé pour : ${res.introuvables.join(", ")}.`);
+          if (res.erreurs.length) parts.push(`Sources indisponibles : ${res.erreurs.join(" ; ")}.`);
+          this._dialog = { kind: "msg", title: res.completes.length ? "Tomes complétés" : "Rien de complété", text: parts.join(" ") || "Aucun tome à compléter." };
           this._renderDialog();
           break;
         }

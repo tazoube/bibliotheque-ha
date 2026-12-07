@@ -74,3 +74,9 @@ Le scan passe par le lecteur intégré à l'application **Home Assistant** (Andr
 ```
 python3 -m unittest discover tests
 ```
+
+### Compléter les tomes vides
+
+Un tome créé avec « Je l'ai » ou « Envie » n'a qu'un numéro.
+- Dans le tome : **🔎 Compléter depuis internet** liste les tirages trouvés (titre, année, éditeur, ISBN) ; on choisit le sien et seuls les champs vides sont remplis.
+- Sur la série : **🔎 Compléter les tomes vides** remplit d'un coup titre, auteurs, année et couverture, sans poser d'ISBN (on ne sait pas quel tirage on possède). Quand on scanne ensuite le livre, son ISBN complète le tome existant au lieu de créer un doublon.
