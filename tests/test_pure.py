@@ -305,3 +305,24 @@ class CompleteTests(unittest.TestCase):
             lib.fill_volume(empty["id"], {"isbn": "9782302048577"}, with_isbn=True)
         lib.fill_volume(empty["id"], self.RESULTS[0], with_isbn=True)
         self.assertEqual(empty["isbn"], "9782302029002")
+
+
+class EnvieTests(unittest.TestCase):
+    def test_collection_envie_and_wish_missing(self):
+        lib = model.Library(None)
+        out = lib.add_book({"serie_nom": "Kirby", "type": "manga", "numero": "1", "statut": "envie"})
+        self.assertTrue(out["serie"]["envie"])
+        out2 = lib.add_book({"serie_nom": "Opale", "type": "bd", "numero": "2"})
+        self.assertFalse(out2["serie"]["envie"])
+        lib.save_series({**out2["serie"], "envie": True})
+        self.assertTrue(out2["serie"]["envie"])
+        lib.save_series({k: v for k, v in out2["serie"].items() if k != "envie"})
+        self.assertTrue(out2["serie"]["envie"])  # clé absente : conservé
+        ed = out2["edition"]
+        ed["tomes_parus"] = 4
+        lib.save_volume({"edition_id": ed["id"], "numero": "3", "statut": "envie"})
+        added = lib.wish_missing(ed["id"])
+        self.assertEqual(sorted(v["numero"] for v in added), ["1", "4"])
+        with self.assertRaises(model.BibliothequeError):
+            lib.wish_missing(ed["id"])
+        self.assertEqual(lib.stats()["collections_envie"], 2)

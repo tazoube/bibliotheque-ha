@@ -197,6 +197,8 @@ class Library:
             "notes": _text(payload.get("notes"), 2000),
             "lien": _url(payload["lien"]) if "lien" in payload else (existing or {}).get("lien", ""),
             "emplacement_id": self._location_field(payload, existing),
+            # Collection en envie : série à commencer / compléter
+            "envie": bool(payload["envie"]) if "envie" in payload else bool((existing or {}).get("envie")),
         }
         if payload.get("id"):
             serie = self.series(payload["id"])
@@ -441,6 +443,8 @@ class Library:
                         "univers_id": payload.get("univers_id"),
                         "univers_nom": payload.get("univers_nom"),
                         "emplacement_id": payload.get("emplacement_id"),
+                        # Série créée par une envie : toute la collection est en envie
+                        "envie": payload.get("statut") == STATUT_ENVIE,
                     }
                 )
         if not serie.get("emplacement_id") and payload.get("emplacement_id"):
@@ -580,6 +584,21 @@ class Library:
             result[edition["id"]] = [n for n in range(1, top + 1) if n not in have]
         return result
 
+    def wish_missing(self, edition_id: str) -> list[dict]:
+        """Ajoute aux envies tous les tomes manquants d'une édition."""
+        edition = self.edition(edition_id)
+        already = {numero_int(v.get("numero")) for v in self.volumes_of(edition["id"])}
+        added = []
+        for num in self.missing().get(edition["id"], []):
+            if num in already:
+                continue  # déjà en envie
+            added.append(self.save_volume(
+                {"edition_id": edition["id"], "numero": str(num), "statut": STATUT_ENVIE}
+            ))
+        if not added:
+            raise BibliothequeError("invalide", "Aucun tome manquant à ajouter (indique le nombre de tomes parus)")
+        return added
+
     def wished_numbers(self) -> dict[str, set[str]]:
         wished: dict[str, set[str]] = {}
         for vol in self.data["volumes"]:
@@ -593,6 +612,7 @@ class Library:
         return {
             "livres": sum(1 for v in volumes if v.get("statut") == STATUT_POSSEDE),
             "envies": sum(1 for v in volumes if v.get("statut") == STATUT_ENVIE),
+            "collections_envie": sum(1 for s in self.data["series"] if s.get("envie")),
             "series": len(self.data["series"]),
             "editions": len(self.data["editions"]),
             "manquants": sum(len(m) for m in missing.values()),

@@ -49,6 +49,7 @@ def async_register_websocket(hass: HomeAssistant) -> None:
         ws_tome_candidates,
         ws_tome_fill,
         ws_complete_serie,
+        ws_wish_missing,
     ):
         websocket_api.async_register_command(hass, handler)
 
@@ -353,3 +354,13 @@ async def ws_complete_serie(hass, connection, msg) -> None:
         connection.send_error(msg["id"], err.code, err.message)
         return
     connection.send_result(msg["id"], result)
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/wish_missing", vol.Required("item_id"): str}
+)
+@websocket_api.require_admin
+@callback
+def ws_wish_missing(hass, connection, msg) -> None:
+    """Ajoute aux envies tous les tomes manquants d'une édition."""
+    _run_write(hass, connection, msg, lambda lib: {"ajoutes": len(lib.wish_missing(msg["item_id"]))})

@@ -257,13 +257,26 @@ class BibliothequePanel extends HTMLElement {
 
   // ------------------------------------------------------------ collection
 
-  _vCollection() {
-    const st = this._data.stats || {};
+  _filterChips() {
     const chips = [["", "Tous types"], ...Object.entries(TYPES)]
       .map(([k, l]) => `<button class="chip ${this._filter.type === k ? "on" : ""}" data-a="ftype" data-v="${k}">${l}</button>`).join("");
     const pers = this._data.personnes || [];
     const pchips = pers.length ? [["", "Tout le monde"], ...pers.slice().sort((a, b) => norm(a.nom).localeCompare(norm(b.nom))).map((p) => [p.id, p.nom]), ["none", "Sans propriétaire"]]
       .map(([k, l]) => `<button class="chip ${this._filter.personne === k ? "on" : ""}" data-a="fpers" data-v="${k}">${esc(l)}</button>`).join("") : "";
+    return { chips, pchips };
+  }
+
+  _keepSerie(s) {
+    const f = this._filter;
+    if (!s) return false;
+    if (f.type && s.type !== f.type) return false;
+    if (f.personne === "none") return !s.personne_id;
+    return !f.personne || s.personne_id === f.personne;
+  }
+
+  _vCollection() {
+    const st = this._data.stats || {};
+    const { chips, pchips } = this._filterChips();
     return `
       <div class="stats">
         <div><b>${st.livres ?? 0}</b>livres</div><div><b>${st.series ?? 0}</b>séries</div>
@@ -355,7 +368,7 @@ class BibliothequePanel extends HTMLElement {
         ${admin && this._emptyCount(ix, eds) ? `<button class="b s" data-a="completeSerie" title="Cherche titre, auteurs, année et couverture des tomes vides">🔎 Compléter les tomes vides (${this._emptyCount(ix, eds)})</button>` : ""}
         ${admin ? `<button class="b s" data-a="editSerie">Modifier</button><button class="b s" data-a="addEdition">+ Édition</button><button class="b s d" data-a="delSerie">Supprimer</button>` : ""}</div>
       <h2 style="margin-top:10px">${esc(s.nom)}</h2>
-      <div class="muted"><span class="badge">${TYPES[s.type] || s.type}</span>${esc(s.auteurs || "")}</div>
+      <div class="muted"><span class="badge">${TYPES[s.type] || s.type}</span>${s.envie ? `<span class="badge m">Collection en envie</span>` : ""}${esc(s.auteurs || "")}</div>
       <div class="muted" style="margin-top:4px">Univers : ${esc((ix.univers.get(s.univers_id) || {}).nom || "—")} · Propriétaire : ${esc((ix.personnes.get(s.personne_id) || {}).nom || "personne")}
         · Rangée : ${esc(this._locLabel(ix.locations.get(s.emplacement_id)) || "non rangée")}</div>
       ${s.notes ? `<div class="muted" style="margin-top:6px;white-space:pre-wrap">${esc(s.notes)}</div>` : ""}
@@ -419,6 +432,7 @@ class BibliothequePanel extends HTMLElement {
     const top = Math.max(e.tomes_parus || 0, nums.length ? Math.max(...nums) : 0);
     const owned = vols.filter((v) => v.statut === "possede").length;
     const miss = (ix.d.manquants[e.id] || []).length;
+    const toWish = (ix.d.manquants[e.id] || []).filter((n) => !byNum.has(n)).length;
     const tiles = [];
     const tile = (v) => {
       const cls = v.statut === "possede" ? "own" : "wish";
@@ -442,6 +456,7 @@ class BibliothequePanel extends HTMLElement {
         ${e.terminee ? `<span class="badge ok">terminée</span>` : ""}
         ${miss ? `<span class="badge m">${miss} manquant${miss > 1 ? "s" : ""}</span>` : ""}
         <span class="sp"></span>
+        ${admin && toWish ? `<button class="b s" data-a="wishMissing" data-id="${e.id}" title="Ajoute aux envies les ${toWish} tomes manquants">+ Manquants en envie (${toWish})</button>` : ""}
         ${admin ? `<button class="b s" data-a="addTome" data-ed="${e.id}">+ Tome</button><button class="b s" data-a="editEdition" data-id="${e.id}">Modifier</button><button class="b s d" data-a="delEdition" data-id="${e.id}">Supprimer</button>` : ""}
       </div>
       ${tiles.length ? `<div class="tiles">${tiles.join("")}</div>` : `<div class="muted" style="margin-top:8px">Aucun tome.</div>`}
@@ -557,15 +572,63 @@ class BibliothequePanel extends HTMLElement {
 
   _vEnvies() {
     const ix = this._idx();
-    const wishes = ix.d.volumes.filter((v) => v.statut === "envie")
-      .map((v) => ({ v, label: this._volLabel(ix, v) }))
-      .sort((a, b) => norm(a.label).localeCompare(norm(b.label)) || cmpNum(a.v.numero, b.v.numero));
-    if (!wishes.length) return `<div class="empty">Aucune envie pour le moment.<br><span class="muted">Dans une série, touche un tome manquant pour l'ajouter aux envies.</span></div>`;
-    return `<div class="panel list">${wishes.map(({ v, label }) => `
-      <div class="it"><div class="thumb">${v.couverture ? `<img loading="lazy" src="${esc(v.couverture)}" alt="" onerror="this.remove()">` : ""}</div>
-        <div class="txt"><b>${esc(label)}</b><div class="muted">${esc([v.auteurs, v.isbn ? "ISBN " + v.isbn : ""].filter(Boolean).join(" · "))}</div></div>
-        ${this.admin ? `<button class="b p s" data-a="acquis" data-id="${v.id}">Acheté ✓</button><button class="b s d" data-a="delTome" data-id="${v.id}">✕</button>` : ""}
-      </div>`).join("")}</div>`;
+    const admin = this.admin;
+    const { chips, pchips } = this._filterChips();
+    const byName = (a, b) => norm(a.nom).localeCompare(norm(b.nom));
+    const who = (s) => (ix.personnes.get(s.personne_id) || {}).nom || "";
+    // 1. Collections en envie
+    const cols = [...ix.series.values()].filter((s) => s.envie && this._keepSerie(s)).sort(byName);
+    const colHtml = cols.map((s) => {
+      const eds = ix.edBySerie.get(s.id) || [];
+      const vols = eds.flatMap((e) => ix.volByEd.get(e.id) || []);
+      const owned = vols.filter((v) => v.statut === "possede").length;
+      const wished = vols.filter((v) => v.statut === "envie").length;
+      const parus = eds.reduce((n, e) => n + (e.tomes_parus || 0), 0);
+      const cover = vols.find((v) => v.couverture);
+      return `<div class="it">
+        <div class="thumb" data-a="serie" data-id="${s.id}" style="cursor:pointer">${cover ? `<img loading="lazy" src="${esc(cover.couverture)}" alt="" onerror="this.remove()">` : ""}</div>
+        <div class="txt" data-a="serie" data-id="${s.id}" style="cursor:pointer"><b>${esc(s.nom)}</b>
+          <div class="muted"><span class="badge">${TYPES[s.type] || s.type}</span>${esc([who(s), owned + " possédé" + (owned > 1 ? "s" : "") + (parus ? " / " + parus + " parus" : ""), wished ? wished + " tome" + (wished > 1 ? "s" : "") + " en envie" : ""].filter(Boolean).join(" · "))}</div></div>
+        ${admin ? `<button class="b s" data-a="unwishSerie" data-id="${s.id}" title="Retirer la collection des envies">✕</button>` : ""}
+      </div>`;
+    }).join("");
+    // 2. Tomes en envie, groupés par série
+    const groups = new Map();
+    ix.d.volumes.filter((v) => v.statut === "envie").forEach((v) => {
+      const e = ix.editions.get(v.edition_id) || {};
+      const s = ix.series.get(e.serie_id);
+      if (!this._keepSerie(s)) return;
+      if (!groups.has(s.id)) groups.set(s.id, []);
+      groups.get(s.id).push(v);
+    });
+    const tomeHtml = [...groups.entries()].map(([sid, vols]) => ix.series.get(sid))
+      .sort(byName).map((s) => {
+        const vols = groups.get(s.id).slice().sort((a, b) => (a.edition_id || "").localeCompare(b.edition_id || "") || cmpNum(a.numero, b.numero));
+        const multiEd = new Set(vols.map((v) => v.edition_id)).size > 1;
+        const loc = this._locLabel(ix.locations.get(s.emplacement_id));
+        return `<div class="panel">
+          <div class="row"><h3 data-a="serie" data-id="${s.id}" style="cursor:pointer;margin:0">${esc(s.nom)} ›</h3>
+            <span class="badge m">${vols.length} envie${vols.length > 1 ? "s" : ""}</span><span class="sp"></span>
+            <span class="muted">${esc([who(s), loc].filter(Boolean).join(" · "))}</span></div>
+          <div class="tiles" style="grid-template-columns:repeat(auto-fill,minmax(92px,1fr))">${vols.map((v) => {
+            const e = ix.editions.get(v.edition_id) || {};
+            const lab = (v.numero ? "T." + v.numero : "") + (multiEd && e.nom ? " " + e.nom : "");
+            return `<div>
+              <div class="tile wish" data-a="tome" data-id="${v.id}" title="${esc(this._volLabel(ix, v))}">${v.couverture ? `<img loading="lazy" src="${esc(v.couverture)}" alt="" onerror="this.remove()"><span class="n">${esc(lab)}</span>` : esc(lab || "?")}</div>
+              ${v.titre ? `<div class="muted" style="font-size:11px;margin-top:3px;line-height:1.2">${esc(v.titre)}</div>` : ""}
+              ${admin ? `<div class="row" style="gap:4px;margin-top:4px;flex-wrap:nowrap"><button class="b p s" style="flex:1;padding:4px 0" data-a="acquis" data-id="${v.id}" title="Je l'ai acheté">✓</button><button class="b s d" style="flex:1;padding:4px 0" data-a="delTome" data-id="${v.id}" title="Retirer des envies">✕</button></div>` : ""}
+            </div>`;
+          }).join("")}</div>
+        </div>`;
+      }).join("");
+    const filters = `${pchips ? `<div class="toolbar chips">${pchips}</div>` : ""}<div class="toolbar chips">${chips}</div>`;
+    if (!colHtml && !tomeHtml) {
+      const any = ix.d.volumes.some((v) => v.statut === "envie") || ix.d.series.some((s) => s.envie);
+      return filters + `<div class="empty">${any ? "Aucune envie ne correspond aux filtres." : "Aucune envie pour le moment."}<br><span class="muted">Dans une série : touche un tome manquant, « + Manquants en envie » sur une édition, ou coche « Collection en envie » (Modifier).</span></div>`;
+    }
+    return filters
+      + (colHtml ? `<h3 style="margin:14px 4px 6px">Collections en envie</h3><div class="panel list">${colHtml}</div>` : "")
+      + (tomeHtml ? `<h3 style="margin:14px 4px 6px">Tomes en envie</h3>${tomeHtml}` : "");
   }
 
   // ------------------------------------------------------------ réglages
@@ -787,6 +850,7 @@ class BibliothequePanel extends HTMLElement {
         <label>Auteurs<input name="auteurs" value="${esc(s.auteurs || "")}"></label>
         <label>Emplacement (tous les tomes)<select name="emplacement_id" data-r="new">${this._locOptions(s.emplacement_id)}</select></label>
         ${this._newLocFields()}
+        <label class="chk full"><input type="checkbox" name="envie" ${s.envie ? "checked" : ""}> Collection en envie (série à commencer ou compléter)</label>
         <label class="full">Lien Bédéthèque (facultatif)<input name="lien" value="${esc(s.lien || "")}" placeholder="https://www.bedetheque.com/serie-…html"></label>
         <label class="full">Notes<textarea name="notes" rows="3">${esc(s.notes || "")}</textarea></label>
         <div class="acts" style="grid-column:1/-1"><button class="b" type="button" data-a="close">Annuler</button><button class="b p" type="submit">Enregistrer</button></div>
@@ -1095,6 +1159,16 @@ class BibliothequePanel extends HTMLElement {
           this._renderDialog();
           break;
         }
+        case "wishMissing": {
+          const res = await this._write({ type: "bibliotheque/wish_missing", item_id: id });
+          if (res) this._toast(`${res.ajoutes} tome${res.ajoutes > 1 ? "s" : ""} ajouté${res.ajoutes > 1 ? "s" : ""} aux envies`);
+          break;
+        }
+        case "unwishSerie": {
+          const sr = ix.series.get(id);
+          if (sr) await this._write({ type: "bibliotheque/save", kind: "serie", item: { ...sr, envie: false } }, "Collection retirée des envies");
+          break;
+        }
         case "completeSerie": {
           el.disabled = true;
           el.textContent = "Recherche en cours…";
@@ -1178,7 +1252,7 @@ class BibliothequePanel extends HTMLElement {
         const nw = await this._createNew(f);
         const item = { ...(this._dialog.item || {}), nom: val("nom"), type: val("type"), auteurs: val("auteurs"), notes: val("notes"),
           personne_id: nw.personne_id || val("personne_id") || null, univers_id: val("univers_id") || null, lien: val("lien"),
-          emplacement_id: nw.emplacement_id || val("emplacement_id") || null };
+          emplacement_id: nw.emplacement_id || val("emplacement_id") || null, envie: f.envie.checked };
         await this._write({ type: "bibliotheque/save", kind: "serie", item }, "Série enregistrée");
         this._closeDialog();
         return;
