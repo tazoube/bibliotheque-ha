@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "bibliotheque"
 NAME = "Bibliothèque"
-VERSION = "0.8.0"
+VERSION = "0.9.0"
 
 STORAGE_KEY = DOMAIN
 STORAGE_VERSION = 1

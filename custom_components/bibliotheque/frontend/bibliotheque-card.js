@@ -92,6 +92,95 @@
     getGridOptions() { return { columns: 12, rows: "auto" }; }
   }
 
+  // ---------------------------------------------------------------- séries par personne
+  // type: custom:bibliotheque-series-card
+  // options : personne (nom, vide = tout le monde), title, type (bd|manga|comics|roman|autre),
+  //           taille (largeur mini d'une vignette en px, défaut 96), panel (chemin du panneau)
+  const TYPES = { bd: "BD", manga: "Manga", comics: "Comics", roman: "Roman", autre: "Autre" };
+  const num = (v) => { const m = String(v ?? "").match(/\d+/); return m ? parseInt(m[0], 10) : 1e9; };
+
+  class BibliothequeSeriesCard extends BibliothequeCard {
+    static getStubConfig() { return { personne: "", taille: 96 }; }
+
+    setConfig(config) {
+      this._config = Object.assign({ personne: "", title: "", type: "", taille: 96, panel: "/bibliotheque" }, config || {});
+      if (!this.shadowRoot) this.attachShadow({ mode: "open" });
+      this._render();
+    }
+
+    _render() {
+      if (!this.shadowRoot || !this._config) return;
+      const c = this._config;
+      const d = this._data;
+      const title = c.title || (c.personne ? `Séries de ${c.personne}` : "Séries");
+      let body;
+      if (this._error) body = `<div class="muted">Bibliothèque indisponible : ${esc(this._error)}</div>`;
+      else if (!d) body = `<div class="muted">Chargement…</div>`;
+      else {
+        const p = c.personne ? d.personnes.find((x) => norm(x.nom) === norm(c.personne)) : null;
+        if (c.personne && !p) body = `<div class="muted">Personne inconnue : « ${esc(c.personne)} ». Personnes : ${esc(d.personnes.map((x) => x.nom).join(", "))}</div>`;
+        else {
+          const list = d.series.filter((s) => (!p || s.personne_id === p.id) && (!c.type || s.type === c.type))
+            .sort((a, b) => norm(a.nom).localeCompare(norm(b.nom)));
+          let livres = 0;
+          const tiles = list.map((s) => {
+            const eds = d.editions.filter((e) => e.serie_id === s.id);
+            const vols = d.volumes.filter((v) => eds.some((e) => e.id === v.edition_id));
+            const owned = vols.filter((v) => v.statut === "possede");
+            livres += owned.length;
+            const wish = vols.length - owned.length;
+            const parus = eds.reduce((n, e) => n + (e.tomes_parus || 0), 0);
+            const miss = eds.reduce((n, e) => n + ((d.manquants || {})[e.id] || []).length, 0);
+            const cover = owned.concat(vols).filter((v) => v.couverture).sort((a, b) => num(a.numero) - num(b.numero))[0];
+            const pct = parus ? Math.min(100, Math.round((owned.length / parus) * 100)) : 0;
+            return `<div class="sv" data-id="${esc(s.id)}" title="${esc(s.nom)}">
+              <div class="cv">${cover ? `<img loading="lazy" src="${esc(cover.couverture)}" alt="" onerror="this.remove()">` : `<i>${esc(s.nom)}</i>`}
+                ${s.envie ? `<b class="tag w">★</b>` : ""}${miss ? `<b class="tag m">-${miss}</b>` : ""}
+                ${parus ? `<div class="bar"><div style="width:${pct}%"></div></div>` : ""}</div>
+              <div class="nm">${esc(s.nom)}</div>
+              <div class="sub">${owned.length}${parus ? " / " + parus : ""} tome${Math.max(owned.length, parus) > 1 ? "s" : ""}${wish ? ` · ${wish} envie${wish > 1 ? "s" : ""}` : ""}</div>
+            </div>`;
+          });
+          body = list.length
+            ? `<div class="sum">${list.length} série${list.length > 1 ? "s" : ""} · ${livres} livre${livres > 1 ? "s" : ""}</div><div class="grid">${tiles.join("")}</div>`
+            : `<div class="muted">Aucune série${p ? " pour " + esc(p.nom) : ""}.</div>`;
+        }
+      }
+      this.shadowRoot.innerHTML = `<style>
+        ha-card{padding:14px 16px}
+        .t{font-size:1.1em;font-weight:500;display:flex;align-items:center;gap:8px}
+        .sum{font-size:12px;color:var(--secondary-text-color);margin:2px 0 10px}
+        .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(${parseInt(c.taille, 10) || 96}px,1fr));gap:12px 10px}
+        .sv{cursor:pointer;min-width:0}
+        .cv{position:relative;aspect-ratio:2/3;border-radius:6px;overflow:hidden;background:var(--secondary-background-color);display:flex;align-items:center;justify-content:center;box-shadow:0 2px 6px rgba(0,0,0,.35)}
+        .cv img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+        .cv i{font-style:normal;font-size:12px;text-align:center;padding:6px;color:var(--secondary-text-color)}
+        .tag{position:absolute;top:4px;font-size:11px;padding:1px 6px;border-radius:9px;color:#fff}
+        .tag.m{right:4px;background:rgba(230,120,0,.92)}
+        .tag.w{left:4px;background:rgba(200,40,120,.92)}
+        .bar{position:absolute;left:0;right:0;bottom:0;height:5px;background:rgba(0,0,0,.55)}
+        .bar div{height:100%;background:var(--success-color,#4caf50)}
+        .nm{font-size:13px;font-weight:500;margin-top:5px;line-height:1.2;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+        .sub{font-size:11px;color:var(--secondary-text-color);margin-top:2px}
+        .muted{color:var(--secondary-text-color);font-size:13px}
+      </style>
+      <ha-card><div class="t">📚 ${esc(title)}</div>${body}</ha-card>`;
+      this.shadowRoot.querySelectorAll(".sv").forEach((el) => el.addEventListener("click", () => {
+        if (!c.panel) return;
+        history.pushState(null, "", `${c.panel}?serie=${encodeURIComponent(el.dataset.id)}`);
+        window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
+      }));
+    }
+
+    getCardSize() { return 6; }
+  }
+
+  if (!customElements.get("bibliotheque-series-card")) customElements.define("bibliotheque-series-card", BibliothequeSeriesCard);
+  window.customCards = window.customCards || [];
+  if (!window.customCards.some((c) => c.type === "bibliotheque-series-card")) {
+    window.customCards.push({ type: "bibliotheque-series-card", name: "PERSO: Bibliothèque – Séries", description: "Les séries d'une personne, avec couverture, progression et manquants" });
+  }
+
   if (!customElements.get("bibliotheque-card")) customElements.define("bibliotheque-card", BibliothequeCard);
   window.customCards = window.customCards || [];
   if (!window.customCards.some((c) => c.type === "bibliotheque-card")) {

@@ -125,7 +125,16 @@ class BibliothequePanel extends HTMLElement {
   get hass() { return this._hass; }
   set narrow(v) { this._narrow = v; }
   set panel(v) { this._panel = v; }
-  set route(v) { this._route = v; }
+  set route(v) { this._route = v; this._deepLink(); }
+
+  // Lien direct /bibliotheque?serie=<id> (carte « Séries »)
+  _deepLink() {
+    const sid = new URLSearchParams(location.search).get("serie");
+    if (!sid) { this._deepDone = null; return; }
+    if (!this._data || sid === this._deepDone) return;
+    this._deepDone = sid;
+    if (this._data.series.some((x) => x.id === sid)) this._setView("serie", sid);
+  }
 
   connectedCallback() { if (this._hass && !this._unsub) this._subscribe(); }
   disconnectedCallback() {
@@ -137,7 +146,7 @@ class BibliothequePanel extends HTMLElement {
   _subscribe() {
     if (!this._hass?.connection || this._unsub) return;
     this._unsub = this._hass.connection
-      .subscribeMessage((data) => { this._data = data; this._renderMain(); }, { type: "bibliotheque/subscribe" })
+      .subscribeMessage((data) => { const first = !this._data; this._data = data; this._renderMain(); if (first) this._deepLink(); }, { type: "bibliotheque/subscribe" })
       .catch((e) => { this._fatal = e.message || String(e); this._unsub = null; this._renderMain(); });
   }
 

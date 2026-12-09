@@ -84,3 +84,13 @@ Un tome créé avec « Je l'ai » ou « Envie » n'a qu'un numéro.
 ### Envies
 
 L'onglet **Envies** montre les **collections en envie** (case « Collection en envie » dans Modifier la série ; cochée d'office pour une série créée par une envie) puis les **tomes en envie regroupés par série**, avec ✓ (acheté) et ✕. Filtres par personne et par type. Sur une édition, **+ Manquants en envie** ajoute d'un coup tous les tomes manquants.
+
+### Carte « Séries » par personne
+
+```yaml
+type: custom:bibliotheque-series-card
+personne: Nathan      # vide = tout le monde
+type: manga           # facultatif : bd, manga, comics, roman, autre
+taille: 96            # largeur mini d'une vignette (px)
+```
+Chaque série : couverture, tomes possédés / parus (barre verte), nombre de manquants (orange), ★ si collection en envie. Un toucher ouvre la série dans le panneau.
