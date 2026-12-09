@@ -94,7 +94,7 @@
 
   // ---------------------------------------------------------------- séries par personne
   // type: custom:bibliotheque-series-card
-  // options : personne (nom, vide = tout le monde), title, type (bd|manga|comics|roman|autre),
+  // options : personne (nom, vide = tout le monde), title, genre (bd|manga|comics|roman|autre),
   //           taille (largeur mini d'une vignette en px, défaut 96), panel (chemin du panneau)
   const TYPES = { bd: "BD", manga: "Manga", comics: "Comics", roman: "Roman", autre: "Autre" };
   const num = (v) => { const m = String(v ?? "").match(/\d+/); return m ? parseInt(m[0], 10) : 1e9; };
@@ -103,7 +103,7 @@
     static getStubConfig() { return { personne: "", taille: 96 }; }
 
     setConfig(config) {
-      this._config = Object.assign({ personne: "", title: "", type: "", taille: 96, panel: "/bibliotheque" }, config || {});
+      this._config = Object.assign({ personne: "", title: "", genre: "", taille: 96, panel: "/bibliotheque" }, config || {});
       if (!this.shadowRoot) this.attachShadow({ mode: "open" });
       this._render();
     }
@@ -120,7 +120,7 @@
         const p = c.personne ? d.personnes.find((x) => norm(x.nom) === norm(c.personne)) : null;
         if (c.personne && !p) body = `<div class="muted">Personne inconnue : « ${esc(c.personne)} ». Personnes : ${esc(d.personnes.map((x) => x.nom).join(", "))}</div>`;
         else {
-          const list = d.series.filter((s) => (!p || s.personne_id === p.id) && (!c.type || s.type === c.type))
+          const list = d.series.filter((s) => (!p || s.personne_id === p.id) && (!c.genre || s.type === c.genre))
             .sort((a, b) => norm(a.nom).localeCompare(norm(b.nom)));
           let livres = 0;
           const tiles = list.map((s) => {

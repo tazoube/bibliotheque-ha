@@ -90,7 +90,7 @@ L'onglet **Envies** montre les **collections en envie** (case « Collection en e
 ```yaml
 type: custom:bibliotheque-series-card
 personne: Nathan      # vide = tout le monde
-type: manga           # facultatif : bd, manga, comics, roman, autre
+genre: manga          # facultatif : bd, manga, comics, roman, autre
 taille: 96            # largeur mini d'une vignette (px)
 ```
 Chaque série : couverture, tomes possédés / parus (barre verte), nombre de manquants (orange), ★ si collection en envie. Un toucher ouvre la série dans le panneau.
